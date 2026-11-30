@@ -531,6 +531,18 @@ describe('habit reminders, on the phone', () => {
     assert.ok(!held.has(today.id));
   });
 
+  it("yesterday's reminder leaves the shade once the day has turned: it is about a day that is over", async () => {
+    const { time, notifier, done, held, calls } = rig({ remind: 'Habits' });
+    notifier.reminders([habit('walk', '10:30')]);
+    await done();
+    const yesterday = [...held.values()].find((n) => new Date(n.schedule.at).getDate() === 24)!;
+    time.jump(24 * 60 * MIN);
+    notifier.reminders([habit('walk', '10:30')]);
+    await done();
+    assert.ok(!held.has(yesterday.id));
+    assert.ok(calls.some((c) => c.startsWith('remove ') && c.slice(7).split(',').includes(String(yesterday.id))));
+  });
+
   it('never schedules a reminder whose time has passed: the plugin would show it at once', async () => {
     const { time, notifier, done, held } = rig({ remind: 'Habits' });
     time.jump(31 * MIN);

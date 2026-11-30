@@ -18,7 +18,7 @@
 // - Laptop asleep: nothing can ring. On waking, a push less than 60 s old (its TTL) is shown; the
 //   page rings by itself if it looks first and the bell is under LATE_MS old.
 
-import { MOMENT_MS, isPaused } from './notifier.ts';
+import { FOLLOWS, MOMENT_MS, isPaused } from './notifier.ts';
 import type { Sound } from '../sync/settings.ts';
 import type { Call, Notifier, Ring } from './notifier.ts';
 import { createPush } from './push.ts';
@@ -31,6 +31,8 @@ import type { Bell } from './sound.ts';
 export const LATE_MS = 2 * 60_000;
 /** A habit reminder this late is still worth showing. */
 export const REMIND_LATE_MS = 60 * 60_000;
+/** A called lap starts only within its first minute (protocol section 15). */
+const CALL_MINUTE_MS = 60_000;
 
 /** The parts of `Notification` used here, so a test can hand in its own. */
 export interface NotificationApi {
@@ -52,6 +54,8 @@ export interface WebEnv {
   preview?(sound: Sound): void;
   /** Missing where the browser has no notifications. */
   Notification?: NotificationApi;
+  /** Takes the service worker's notifications with this tag out of the system's list. */
+  closeShown?(tag: string): void;
   /** Web Push, where the page has a service worker and a server to ask. */
   push?: PushEnv & {
     /** Runs `hear` with each message from the service worker. */
@@ -81,12 +85,30 @@ export function createWebNotifier(env: WebEnv): Notifier {
   let cancel = () => {};
   const push = env.push && createPush(env.push);
   const granted = () => env.Notification?.permission === 'granted';
+  // What this page showed, by tag, so it can leave once it is about something gone: the bell once
+  // it is answered (here or on the phone), a call after its minute, a reminder once checked in.
+  const shown = new Map<string, { close?(): void }>();
+  const show = (title: string, body: string, tag: string) => {
+    try {
+      shown.set(tag, new env.Notification!(title, { body, tag }) as { close?(): void });
+    } catch {
+      // Chrome on Android refuses the constructor outside a service worker.
+    }
+  };
+  const close = (tag: string) => {
+    shown.get(tag)?.close?.();
+    shown.delete(tag);
+    env.closeShown?.(tag);
+  };
+  // The run the bell out of sight was for, by the page or the worker; undefined: none showing.
+  let rungRun: string | null | undefined;
   const subscribe = () => void (told && here && signedIn && granted() && push?.subscribe());
 
   // Rings the plan now, then forgets it, so each plan rings at most once.
   const ring = () => {
     if (!planned) return;
     const { title, body, at } = planned;
+    const run = planned.actions?.run ?? planned.push?.run ?? null;
     planned = null;
     cancel();
     if (env.now() - at > LATE_MS) return;
@@ -94,10 +116,8 @@ export function createWebNotifier(env: WebEnv): Notifier {
     const N = env.Notification;
     // A visible page has the screen itself; a notification on top of it is noise.
     if (N?.permission === 'granted' && env.hidden()) {
-      // Chrome on Android refuses the constructor outside a service worker; the bell already rang.
-      try {
-        new N(title, { body, tag: 'heirloom-ring' });
-      } catch {}
+      show(title, body, 'heirloom-ring');
+      rungRun = run;
     }
   };
   const look = () => {
@@ -121,6 +141,7 @@ export function createWebNotifier(env: WebEnv): Notifier {
     if (m.shown ?? env.hidden()) {
       planned = null;
       cancel();
+      rungRun = m.run;
     } else ring();
   });
 
@@ -135,13 +156,15 @@ export function createWebNotifier(env: WebEnv): Notifier {
     stopReminding();
     const now = env.now();
     const ok = here && granted();
+    // One shown before and no longer due today (checked in, here or on the phone, or the day is over) leaves.
+    const today = new Date(now).setHours(0, 0, 0, 0);
+    const due = new Set(ok ? upcoming(habits, now, 1, undefined, today - 1).map((d) => `heirloom-remind-${d.id}`) : []);
+    for (const tag of [...shown.keys()]) if (tag.startsWith('heirloom-remind-') && !due.has(tag)) close(tag);
     // A throttled or sleeping tab may look long after: an hour late is still a reminder, more is not.
     for (const d of ok ? upcoming(habits, since, 2) : []) {
       if (d.at > now) break;
       if (now - d.at > REMIND_LATE_MS) continue;
-      try {
-        new env.Notification!(d.title, { body: d.body, tag: `heirloom-remind-${d.id}` });
-      } catch {}
+      show(d.title, d.body, `heirloom-remind-${d.id}`);
     }
     since = now;
     const [next] = ok ? upcoming(habits, now, 2, 1) : [];
@@ -152,6 +175,8 @@ export function createWebNotifier(env: WebEnv): Notifier {
   // sight, one at its minute while the tab is open. No push: a closed tab misses it, as it would a reminder.
   let call: Call | null = null;
   let stopCall = () => {};
+  // Apart from stopCall: a new call, the tab shown or the call ending must not keep it up.
+  let callShownFor = () => {};
   const callAt = () => {
     stopCall();
     stopCall = () => {};
@@ -162,9 +187,10 @@ export function createWebNotifier(env: WebEnv): Notifier {
     if (late < 0) return void (stopCall = env.schedule(callAt, -late));
     call = null;
     if (late <= LATE_MS && granted() && env.hidden()) {
-      try {
-        new env.Notification!(c.title, { body: c.body, tag: 'heirloom-call' });
-      } catch {}
+      show(c.title, c.body, 'heirloom-call');
+      // The lap together starts only within its minute: the notification goes with it.
+      callShownFor();
+      callShownFor = env.schedule(() => close('heirloom-call'), CALL_MINUTE_MS - late);
     }
   };
   env.onShow(() => {
@@ -185,7 +211,14 @@ export function createWebNotifier(env: WebEnv): Notifier {
   };
 
   return {
-    plan(next) {
+    plan(next, timer) {
+      // A bell out of sight that was answered (the timer is on another run, or idle) leaves; not the
+      // phase an automatic start made at it, which follows on from the bell.
+      const now = timer?.state.run;
+      if (rungRun !== undefined && timer && now !== rungRun && now !== `${rungRun}${FOLLOWS}`) {
+        close('heirloom-ring');
+        rungRun = undefined;
+      }
       // Paused rings nowhere; the page itself shows the time standing still.
       wanted = isPaused(next) ? null : next;
       plan(here ? wanted : null);
@@ -309,6 +342,12 @@ export function webNotifier(from?: PushFrom): Notifier {
     // The file the server carries (client/public/sounds). A tap played it, so the browser allows it.
     preview: (sound) => void new Audio(`/sounds/${sound}.ogg`).play().catch(() => {}),
     Notification: typeof Notification === 'undefined' ? undefined : Notification,
+    closeShown: (tag) =>
+      void navigator.serviceWorker
+        ?.getRegistration()
+        .then((r) => r?.getNotifications({ tag }))
+        .then((list) => list?.forEach((n) => n.close()))
+        .catch(() => {}),
     push: from && {
       ...from,
       manager,

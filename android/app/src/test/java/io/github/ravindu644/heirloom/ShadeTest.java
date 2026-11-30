@@ -201,6 +201,19 @@ public class ShadeTest {
     }
 
     @Test
+    public void aBellThatHasRungLeavesTheShadeOnceItIsAnsweredElsewhere() throws Exception {
+        JSONObject rung = new JSONObject().put("id", Shade.BELL).put("at", T0).put("run", "run-1");
+        JSONObject lap = lap(T0 - 25 * MIN, 0); // run-1, its bell gone
+        assertFalse("not answered: the timer still stands on its run", Shade.answered(rung, lap, T0 + MIN));
+        assertFalse("an automatic start at the bell: its Done for now still stops it", Shade.answered(rung, lap(T0, 0).put("phase", "short").put("run", "run-1_"), T0 + MIN));
+        assertTrue("the break taken in the app", Shade.answered(rung, lap(T0 + MIN, 0).put("phase", "short").put("run", "run-2"), T0 + MIN));
+        assertTrue("done for now, in the app or on the laptop", Shade.answered(rung, json("{\"phase\":\"idle\",\"run\":null}"), T0 + MIN));
+        assertFalse("a bell still to come is bell()'s to move", Shade.answered(rung.put("at", T0 + 10 * MIN), json("{\"phase\":\"idle\",\"run\":null}"), T0));
+        assertFalse("a bell from a build that kept no run", Shade.answered(json("{\"id\":1,\"at\":0,\"run\":null}"), json("{\"phase\":\"idle\"}"), T0));
+        assertFalse("nothing held", Shade.answered(null, null, T0));
+    }
+
+    @Test
     public void aTimerHeardByTheServiceIsWordedFromTheTemplates() throws Exception {
         long offset = 1500; // the server is 1.5 s ahead of this phone
         JSONObject r = Shade.ringFor(lap(T0, 3), WORDS, T0 + MIN, offset);

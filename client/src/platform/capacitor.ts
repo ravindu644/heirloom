@@ -132,7 +132,8 @@ export function createCapacitorNotifier({ alarms, countdown, now, channels, warn
     run(async () => {
       const ok = here && !!channels.remind && (await alarms.checkPermissions()).display === 'granted';
       // From the start of today: a reminder whose time has passed today is still ours while the
-      // habit is not done, whether Android has shown it yet or not. Yesterday's are not ours.
+      // habit is not done, whether Android has shown it yet or not. Yesterday's is about a day that
+      // is over: it is never wanted, so it is cancelled and leaves the shade with the others.
       const today = new Date(now()).setHours(0, 0, 0, 0);
       const want = ok ? upcoming(habits, now(), AHEAD_DAYS, MAX_DUE, today - 1) : [];
       // What Android holds, read back each time: a reminder from an earlier life of the app, or one
@@ -140,7 +141,7 @@ export function createCapacitorNotifier({ alarms, countdown, now, channels, warn
       const held = new Map<number, string>();
       for (const n of (await alarms.getPending()).notifications) {
         const sig = (n.extra as { sig?: unknown } | undefined)?.sig;
-        if (isReminderId(n.id) && typeof sig === 'string' && JSON.parse(sig)[1] >= today) held.set(n.id, sig);
+        if (isReminderId(n.id) && typeof sig === 'string') held.set(n.id, sig);
       }
       const keep = new Set(want.filter((d) => held.get(d.id) === d.sig).map((d) => d.id));
       const stale = [...held.keys()].filter((id) => !keep.has(id));

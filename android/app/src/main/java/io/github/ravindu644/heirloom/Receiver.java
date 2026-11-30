@@ -21,6 +21,7 @@ public class Receiver extends BroadcastReceiver {
         else if (HUSH.equals(action)) Bell.hush(context);
         else if (IN.equals(action)) {
             PendingResult hold = goAsync();
+            Shade.answering(context, intent.getStringExtra("room"), intent.getStringExtra("call"), intent.getBooleanExtra("in", true));
             KeepService.in(context, intent.getStringExtra("room"), intent.getStringExtra("call"), intent.getBooleanExtra("in", true), (status) -> {
                 Shade.answered(context, intent, status);
                 hold.finish();

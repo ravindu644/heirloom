@@ -229,6 +229,20 @@ final class Shade {
             && String.valueOf(run == JSONObject.NULL ? null : run).equals(String.valueOf(given.isNull("run") ? null : given.opt("run")));
     }
 
+    /**
+     * Whether a bell that has rung (`given`: id, at, run) was answered elsewhere: the timer is on
+     * another run, or idle. Its buttons would act on a run that is gone, so it leaves the shade
+     * instead of waiting two bells for its id. Not the phase an automatic start made at it (its run
+     * and FOLLOWS, "_"): the bell's "Done for now" still stops that one. A bell still to come is
+     * bell()'s, and one from a build that kept no run is left as it was.
+     */
+    static boolean answered(JSONObject given, JSONObject state, long now) {
+        if (given == null || given.isNull("run") || given.optLong("at") - now >= MOMENT_MS) return false;
+        String run = given.optString("run");
+        Object on = state == null ? null : state.opt("run");
+        return !run.equals(on) && !(run + "_").equals(on);
+    }
+
     static int other(int id) {
         return id == BELL ? BELL + 1 : BELL;
     }
@@ -319,7 +333,7 @@ final class Shade {
         boolean rings = can;
         try {
             h.put("stamp", off ? "" : nz(stamp)).put("state", orNull(state)).put("ring", off ? JSONObject.NULL : orNull(ring));
-            rings = draw(c, h, off ? null : ring, can, off) && can;
+            rings = draw(c, h, state, off ? null : ring, can, off) && can;
             if (!onLap(state, ring, System.currentTimeMillis())) flush(c, h);
         } catch (JSONException ignored) {
             // put never throws for these values.
@@ -339,11 +353,25 @@ final class Shade {
     }
 
     // False when a bell was wanted and Android would not take the alarm.
-    private static boolean draw(Context c, JSONObject h, JSONObject ring, boolean can, boolean off) throws JSONException {
+    private static boolean draw(Context c, JSONObject h, JSONObject state, JSONObject ring, boolean can, boolean off) throws JSONException {
         long now = System.currentTimeMillis();
+        // A bell answered in the app or on another device leaves the shade, and stops ringing: the
+        // one held, and the one before it (`rung`), left on the other id when an automatic start
+        // planned the next bell.
+        for (String key : new String[] { "bell", "rung" }) {
+            JSONObject held = h.optJSONObject(key);
+            if (!answered(held, state, now)) continue;
+            if ("bell".equals(key)) alarms(c).cancel(alarm(c, Receiver.BELL, held.optInt("id", BELL), null));
+            NotificationManagerCompat.from(c).cancel(held.optInt("id", BELL));
+            // Only the bell held can be the one sounding: the older `rung` one rang long ago, and
+            // with automatic starts the bell sounding now may be the next phase's.
+            if ("bell".equals(key)) Bell.hush(c);
+            h.put(key, JSONObject.NULL);
+        }
+        JSONObject given = h.optJSONObject("bell");
         boolean paused = ring != null && ring.optBoolean("paused");
         JSONObject rings = ring == null || paused || !can || ring.optLong("at") - now < MOMENT_MS ? null : ring;
-        int[] d = bell(h.optJSONObject("bell"), rings, now, off);
+        int[] d = bell(given, rings, now, off);
         boolean set = true;
         if (d[0] != 0) {
             alarms(c).cancel(alarm(c, Receiver.BELL, d[0], null));
@@ -351,6 +379,11 @@ final class Shade {
             h.put("bell", JSONObject.NULL);
         }
         if (d[1] != 0) {
+            // The next bell on the other id leaves the rung one in the shade: kept to be taken out
+            // once answered. One on the id `rung` had is replaced by the new bell when it rings.
+            JSONObject rung = h.optJSONObject("rung");
+            if (rung != null && rung.optInt("id", BELL) == d[1]) h.put("rung", JSONObject.NULL);
+            if (given != null && given.optLong("at") - now < MOMENT_MS && d[1] == other(given.optInt("id", BELL))) h.put("rung", given);
             JSONObject actions = rings.optJSONObject("actions");
             JSONObject b = new JSONObject().put("id", d[1]).put("at", rings.optLong("at")).put("title", rings.optString("title")).put("body", rings.optString("body"))
                 .put("answers", orNull(rings.optJSONArray("answers"))).put("run", actions == null ? JSONObject.NULL : actions.opt("run"));
@@ -656,7 +689,7 @@ final class Shade {
                     String time = wall(call.optLong("at") - h.optLong("offset"));
                     String title = fill(cw.optString("title"), "name", names.optString(call.optString("by")), "time", time);
                     announce(c, cw, id, callId, title, name, time, call.optLong("at") - h.optLong("offset") + MIN_MS, false, false);
-                    r.put("noted", callId);
+                    r.put("noted", callId).put("shownIn", false);
                 }
             }
             r.put("call", callId == null ? JSONObject.NULL : callId);
@@ -687,6 +720,7 @@ final class Shade {
             JSONObject w = h.optJSONObject("words");
             JSONObject nw = w == null ? null : w.optJSONObject("note");
             if (n != null && nw != null && !front) {
+                if (n.optLong("at") > 0) r.put("shownNote", n.optLong("at"));
                 String title = fill(nw.optString("title"), "room", r.optString("name"));
                 String body = fill(nw.optString("body"), "name", r.optJSONObject("names").optString(n.optString("from")), "text", n.optString("text"));
                 if (onLap(h.optJSONObject("state"), h.optJSONObject("ring"), System.currentTimeMillis())) {
@@ -790,9 +824,33 @@ final class Shade {
         post(c, room, id, "rooms", title, body, open);
     }
 
-    /** A called lap's alarm, at its minute. Its tap opens the app, which starts the lap if this phone is idle. */
+    /**
+     * A called lap's alarm, at its minute. Its tap opens the app, which starts the lap if this phone
+     * is idle. The lap together starts only within that minute, so the notification goes with it.
+     */
     static void called(Context c, Intent i) {
-        post(c, null, CALL, "remind", i.getStringExtra("title"), i.getStringExtra("body"), null);
+        // To the end of the call's minute, not a minute from now: an alarm Doze delivered late has less.
+        long at = i.getLongExtra("at", 0);
+        long left = at > 0 ? at + MIN_MS - System.currentTimeMillis() : MIN_MS;
+        if (left <= 0) return;
+        show(c, null, CALL, builder(c, "remind", i.getStringExtra("title"), i.getStringExtra("body"), null, CALL).setTimeoutAfter(left));
+    }
+
+    /**
+     * "I'm in" or "I'm out" tapped on a called lap's notification, before the request goes: the form
+     * asked for is the one shown, so the server's echo of it, which may come before the reply, does
+     * not read as an answer given elsewhere.
+     */
+    static synchronized void answering(Context c, String room, String call, boolean wanted) {
+        JSONObject rooms = held(c).optJSONObject("rooms");
+        JSONObject r = rooms == null || room == null ? null : rooms.optJSONObject(room);
+        if (r == null || call == null || !call.equals(r.optString("noted"))) return;
+        try {
+            r.put("shownIn", wanted);
+        } catch (JSONException ignored) {
+            // put never throws for a boolean.
+        }
+        save(c);
     }
 
     private static void post(Context c, String tag, int id, String channel, String title, String body, Intent open) {
@@ -883,9 +941,20 @@ final class Shade {
         JSONObject rooms = h.optJSONObject("rooms");
         JSONObject r = rooms == null ? null : rooms.optJSONObject(room);
         boolean changed = false;
-        if (r != null && dropsNote(r.isNull("noted") ? null : r.optString("noted"), id, call == null ? 0 : call.optLong("at") - h.optLong("offset"), now)) {
+        // Gone, replaced or over; or answered in the app or on the laptop, which this form does not say.
+        boolean noted = r != null && !r.isNull("noted");
+        if (noted && (dropsNote(r.optString("noted"), id, call == null ? 0 : call.optLong("at") - h.optLong("offset"), now) || (r.has("shownIn") && r.optBoolean("shownIn") != in))) {
             NotificationManagerCompat.from(c).cancel(room, CALLED);
             r.remove("noted");
+            r.remove("shownIn");
+            changed = true;
+        }
+        // Notes read in the app, here or on the laptop (protocol section 15, notes_read): the one shown leaves.
+        if (r != null && r.has("shownNote") && m.optLong("notes_read") >= r.optLong("shownNote")) {
+            NotificationManagerCompat.from(c).cancel(room, NOTE);
+            JSONObject waiting = h.optJSONObject("waiting");
+            if (waiting != null) waiting.remove(room);
+            r.remove("shownNote");
             changed = true;
         }
         JSONObject held = h.optJSONObject("call");
@@ -934,6 +1003,15 @@ final class Shade {
         announce(c, cw, room, call, i.getStringExtra("title"), i.getStringExtra("name"), i.getStringExtra("time"), i.getLongExtra("until", 0), ok == wanted, !ok);
         JSONObject rooms = h.optJSONObject("rooms");
         JSONObject r = rooms == null ? null : rooms.optJSONObject(room);
+        try {
+            // The form this button drew: the server's echo of the same answer leaves it alone.
+            if (r != null && call.equals(r.optString("noted"))) {
+                r.put("shownIn", ok == wanted);
+                save(c);
+            }
+        } catch (JSONException ignored) {
+            // put never throws for a boolean.
+        }
         if (!ok || r == null || !call.equals(r.optString("call"))) return;
         try {
             // The server will say the same in the room's next message; the alarm need not wait for it.
@@ -1028,6 +1106,7 @@ final class Shade {
         if (words != null) i.putExtra("title", words.optString("title")).putExtra("body", words.optString("body"));
         if (words != null && words.optJSONArray("answers") != null) i.putExtra("answers", words.optJSONArray("answers").toString());
         if (words != null && !words.isNull("run")) i.putExtra("run", words.optString("run"));
+        if (words != null && words.optLong("at") > 0) i.putExtra("at", words.optLong("at"));
         return PendingIntent.getBroadcast(c, id, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 

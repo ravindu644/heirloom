@@ -15,6 +15,7 @@ function rig({ permission = 'granted' as NotificationPermission, hidden = false,
   const page = { hidden, show: () => {} };
   const rings: number[] = [];
   const shown: { title: string; body?: string }[] = [];
+  const closed: string[] = [];
   const asked: number[] = [];
   class FakeNotification {
     static permission = permission;
@@ -24,7 +25,9 @@ function rig({ permission = 'granted' as NotificationPermission, hidden = false,
     }
     constructor(title: string, options?: NotificationOptions) {
       shown.push({ title, body: options?.body });
+      this.close = () => closed.push(title);
     }
+    close: () => void;
   }
   const notifier = createWebNotifier({
     now: time.now,
@@ -36,7 +39,7 @@ function rig({ permission = 'granted' as NotificationPermission, hidden = false,
     ...env,
   });
   const ring = (inMs: number, title = 'Time for a break') => ({ at: T0 + inMs, title, body: '5 minutes' });
-  return { time, page, rings, shown, asked, notifier, ring, FakeNotification };
+  return { time, page, rings, shown, closed, asked, notifier, ring, FakeNotification };
 }
 
 describe('the web notifier', () => {
@@ -93,6 +96,33 @@ describe('the web notifier', () => {
     time.advance(25 * MIN);
     assert.equal(rings.length, 1);
     assert.deepEqual(shown, [{ title: 'Time for a break', body: '5 minutes' }]);
+  });
+
+  it('a bell out of sight leaves once it is answered here or on the phone, not for the phase an automatic start made at it', () => {
+    const { time, closed, notifier, ring } = rig({ hidden: true });
+    const on = (run: string | null) => ({ stamp: null, state: { run } as never });
+    notifier.plan({ ...ring(25 * MIN, 'Lap 1 done'), actions: { pause: 'Pause', resume: 'Resume', stop: 'Stop', run: 'r1' } }, on('r1'));
+    time.advance(25 * MIN);
+    notifier.plan(null, on('r1'));
+    notifier.plan(null, on('r1_'));
+    assert.deepEqual(closed, [], 'the lap over, or a break that started by itself at the bell');
+    notifier.plan(null, on('r2'));
+    assert.deepEqual(closed, ['Lap 1 done'], 'the break taken by hand');
+    notifier.plan(null, on(null));
+    assert.deepEqual(closed, ['Lap 1 done'], 'closed once');
+  });
+
+  it('a called lap out of sight leaves after its minute, when the lap together has started', () => {
+    const { time, shown, closed, notifier } = rig({ hidden: true });
+    notifier.call({ id: 'c1', room: 'r', at: T0 + 5 * MIN, title: 'The lap together starts', body: 'Room' } as never);
+    time.advance(5 * MIN);
+    assert.equal(shown.length, 1);
+    // The lap starts and the call leaves the room: what was shown still goes at the minute's end.
+    notifier.call(null);
+    time.advance(MIN - 1);
+    assert.deepEqual(closed, []);
+    time.advance(1);
+    assert.deepEqual(closed, ['The lap together starts']);
   });
 
   it('a visible page gets only the bell', () => {
@@ -387,6 +417,14 @@ describe('habit reminders, in an open tab', () => {
   process.env.TZ = 'Asia/Colombo';
   // T0 is 10:00 in Colombo.
   const habit = (id: string, time: string, doneToday = false) => ({ habit: id, title: `${id}?`, body: 'b', time, days: 0b1111111, doneToday });
+
+  it('one shown leaves once the habit is checked in, here or on the phone', () => {
+    const { time, closed, notifier } = rig({ hidden: true });
+    notifier.reminders([habit('walk', '10:30'), habit('read', '10:30')]);
+    time.advance(30 * MIN);
+    notifier.reminders([habit('walk', '10:30', true), habit('read', '10:30')]);
+    assert.deepEqual(closed, ['walk?']);
+  });
 
   it('shows each one due at its time, two at once included, and nothing more', () => {
     const { time, shown, notifier } = rig({ hidden: true });
