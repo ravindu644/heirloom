@@ -13,6 +13,8 @@ export interface StreakInput {
   since?: string;
   /** Weekdays pinned as rest, the same bits: the focus streak's `settings.rest_days`. None when left out. */
   pinned?: number;
+  /** Rest days a week, Monday to Sunday: two for the focus streak and a room's; a habit has none. */
+  rests?: number;
 }
 
 export interface Streak {
@@ -46,8 +48,8 @@ export function pinnedDays(mask: unknown): number {
  * The streak as the screens show it: over the 45 day window, and whether a miss lies inside
  * those days. An empty day there that is not a rest day is a miss.
  */
-export function streakWindow(today: string, kept: readonly string[], daysMask = 127, since?: string, pinned = 0): Streak & { missed: boolean } {
-  const s = streak({ today, kept, window: WINDOW_DAYS, daysMask, since, pinned });
+export function streakWindow(today: string, kept: readonly string[], daysMask = 127, since?: string, pinned = 0, rests = 2): Streak & { missed: boolean } {
+  const s = streak({ today, kept, window: WINDOW_DAYS, daysMask, since, pinned, rests });
   // The same days the streak counted: back from today if today is kept, else from yesterday.
   const now = Date.parse(today);
   const keptToday = ((daysMask >> weekday(now)) & 1) === 1 && kept.includes(today);
@@ -55,7 +57,7 @@ export function streakWindow(today: string, kept: readonly string[], daysMask = 
   return { ...s, missed: s.of - s.kept > s.rest.filter((day) => day >= from).length };
 }
 
-export function streak({ today, kept, window, daysMask = 127, since, pinned = 0 }: StreakInput): Streak {
+export function streak({ today, kept, window, daysMask = 127, since, pinned = 0, rests = 2 }: StreakInput): Streak {
   const planned = (ms: number) => ((daysMask >> weekday(ms)) & 1) === 1;
   const pin = pinnedDays(pinned) & daysMask;
   const isPinned = (ms: number) => ((pin >> weekday(ms)) & 1) === 1;
@@ -76,7 +78,7 @@ export function streak({ today, kept, window, daysMask = 127, since, pinned = 0 
     if (ms === first || weekday(ms) === 0) {
       // A pinned day holds a place while it is empty or still to come, so it is known at the
       // week's start; a kept one gives its place back. One before the record holds nothing.
-      free = 2;
+      free = rests;
       const monday = ms - weekday(ms) * DAY_MS;
       for (let day = monday; day < monday + 7 * DAY_MS; day += DAY_MS) if (isPinned(day) && day >= first && !keptDays.has(day)) free -= 1;
     }

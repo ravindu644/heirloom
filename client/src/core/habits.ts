@@ -41,8 +41,6 @@ export interface HabitDay {
   count: number;
   /** The count has reached the target. */
   done: boolean;
-  /** A rest day of the streak (section 8). */
-  rest: boolean;
 }
 
 const whole = (v: unknown, least: number, most = Infinity): v is number => typeof v === 'number' && Number.isInteger(v) && v >= least && v <= most;
@@ -121,11 +119,12 @@ export function habitDays(habit: Pick<Habit, 'days' | 'target'>, counts: Readonl
   const done = [...counts].filter(([, count]) => count >= habit.target).map(([day]) => day);
   // Days it is not planned for are no part of the streak: the streak function leaves them out by the mask.
   // Counted from the day it was made, so two habits made together read the same N of planned days.
-  const s = streakWindow(today, done, habit.days, made);
-  const rest = new Set(s.rest);
+  // No rest days: a habit is a few minutes that make the day better, and a planned day not done
+  // is a miss (the user). Rest days are the focus streak's.
+  const s = streakWindow(today, done, habit.days, made, 0, 0);
   const on = (day: string): HabitDay => {
     const count = counts.get(day) ?? 0;
-    return { day, planned: planned(day), count, done: count >= habit.target, rest: rest.has(day) };
+    return { day, planned: planned(day), count, done: count >= habit.target };
   };
 
   const first = [...counts.keys()].sort()[0];
@@ -133,7 +132,7 @@ export function habitDays(habit: Pick<Habit, 'days' | 'target'>, counts: Readonl
   for (let day = first; day !== undefined && day <= today; day = addDays(day, 1)) record.push(on(day));
   const monday = mondayOf(today);
   // The days of the week still to come hold nothing yet, whatever a clock set wrong may have written there.
-  const week = Array.from({ length: 7 }, (_, i) => addDays(monday, i)).map((day) => (day <= today ? on(day) : { day, planned: planned(day), count: 0, done: false, rest: false }));
+  const week = Array.from({ length: 7 }, (_, i) => addDays(monday, i)).map((day) => (day <= today ? on(day) : { day, planned: planned(day), count: 0, done: false }));
   return { today: on(today), week, record, streak: s.streak, kept: s.kept, of: s.of, missed: s.missed };
 }
 

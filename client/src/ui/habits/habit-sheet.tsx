@@ -184,7 +184,7 @@ export function HabitSheet({ habit, habits, run, onClose, onArchive, onRemove, o
         ) : (
           <>
             <Heat
-              days={habit.record.map((day) => ({ day: day.day, level: day.done ? 4 : day.count > 0 ? 2 : 0, rest: day.rest }))}
+              days={habit.record.map((day) => ({ day: day.day, level: day.done ? 4 : day.count > 0 ? 2 : 0, rest: false }))}
               label={s.habits.recordLabel(habit.title, done, habit.record.length)}
               weekdays={s.progress.rowNames}
               month={s.progress.month}

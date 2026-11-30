@@ -175,7 +175,7 @@ export function HabitsScreen({ focus, habits, onReminderSet, app }: { focus: Foc
                     <span class={css.week}>
                       <Week
                         label={s.habits.weekLabel(habit.week.filter((d) => d.planned && d.done).length, habit.week.filter((d) => d.planned).length)}
-                        days={habit.week.map((d, i) => ({ letter: s.habits.days[i]!, done: d.done, rest: d.rest, share: d.count / habit.target, off: !d.planned, today: d.day === habit.today.day }))}
+                        days={habit.week.map((d, i) => ({ letter: s.habits.days[i]!, done: d.done, share: d.count / habit.target, off: !d.planned, today: d.day === habit.today.day }))}
                       />
                     </span>
                   </div>

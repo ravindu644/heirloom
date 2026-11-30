@@ -830,7 +830,7 @@ export const habits = {
   remindsGone: 'Reminders removed.',
   record: 'Since the first check-in',
   recordLabel: (title: string, done: number, of: number) => `${title}: ${done} of ${of} days done since the first check-in.`,
-  recordNote: 'A filled square is a day done. A ring is a rest day.',
+  recordNote: 'A filled square is a day done.',
   noRecord: 'The first check-in starts its record.',
   archive: 'Archive',
 };

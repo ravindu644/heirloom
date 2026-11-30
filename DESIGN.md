@@ -536,7 +536,7 @@ Built once in `client/src/ui/kit/` and reused.
   habit done more than once a day, since a part-done day does not add; after a miss "9 of the
   last 14 days"; nothing while the run is 1). The week: seven lanes `lane-set` tall and `xs`
   apart under M T W T F S S, each letter centred on its lane, at the row's foot. Done is filled
-  in `you`, a count is filled that far, a rest day carries the ring, a day not planned is a
+  in `you`, a count is filled that far (a habit has no rest days, so no ring), a day not planned is a
   `stroke` line and never a miss, today has a `hair` outline. A habit done once a day has the
   stock box in the control column (on a day done it takes the check-in back). A habit done
   more often has the fold arrow there instead, and at the end of the title's line its count in

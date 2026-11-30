@@ -168,7 +168,7 @@ describe('checking in', () => {
     assert.deepEqual(rows(d), [{ id: row, habit: id, day: TODAY, at: T0 }]);
     assert.equal(log.length, 1);
     assert.deepEqual(log[0]!.cells!.map((c) => c.field), ['habit', 'day', 'at']);
-    assert.deepEqual(view(d, id).today, { day: TODAY, planned: true, count: 1, done: true, rest: false, at: [T0], rounds: [{ round: 1, at: T0, checkin: row }] });
+    assert.deepEqual(view(d, id).today, { day: TODAY, planned: true, count: 1, done: true, at: [T0], rounds: [{ round: 1, at: T0, checkin: row }] });
     // Not one cell of the habit itself was touched: a check-in never changes a number.
     assert.equal(log[0]!.cells!.every((c) => c.dataset === 'checkin'), true);
   });
@@ -282,19 +282,19 @@ describe('a habit\'s days', () => {
     on(d, id, ['19', '20', '21', '23']);
     const habit = view(d, id);
     // Saturday the 21st: there, counted on its day, and no part of the streak.
-    assert.deepEqual(habit.record.find((day) => day.day === '2026-11-21'), { day: '2026-11-21', planned: false, count: 1, done: true, rest: false });
+    assert.deepEqual(habit.record.find((day) => day.day === '2026-11-21'), { day: '2026-11-21', planned: false, count: 1, done: true });
     assert.equal(habit.streak, 3);
     assert.deepEqual([habit.kept, habit.of], [3, 3]);
     assert.deepEqual(h.today.value, { done: 0, planned: 1 });
     // A Monday habit, tapped today, a Tuesday: shown on today, and not one of today's planned habits.
     const mondays = h.add('Plan the week', 1, 1)!;
     const tapped = h.checkIn(mondays);
-    assert.deepEqual(view(d, mondays).today, { day: TODAY, planned: false, count: 1, done: true, rest: false, at: [d.engine.now()], rounds: [{ round: 1, at: d.engine.now(), checkin: tapped }] });
+    assert.deepEqual(view(d, mondays).today, { day: TODAY, planned: false, count: 1, done: true, at: [d.engine.now()], rounds: [{ round: 1, at: d.engine.now(), checkin: tapped }] });
     assert.equal(view(d, mondays).streak, 0);
     assert.deepEqual(h.today.value, { done: 0, planned: 1 });
   });
 
-  it('a weekday habit\'s streak skips the weekend: neither a rest day nor a miss', async () => {
+  it('a weekday habit\'s streak skips the weekend: not a miss', async () => {
     const { d, h } = await one();
     const id = h.add('Deep work', WEEKDAYS, 1)!;
     on(d, id, ['16', '17', '18', '19', '20', '23']);
@@ -302,7 +302,7 @@ describe('a habit\'s days', () => {
     assert.equal(habit.streak, 6);
     assert.deepEqual([habit.kept, habit.of], [6, 6]);
     assert.equal(habit.missed, false);
-    assert.deepEqual(habit.record.filter((day) => !day.planned).map((day) => [day.day.slice(8), day.rest]), [['21', false], ['22', false]]);
+    assert.deepEqual(habit.record.filter((day) => !day.planned).map((day) => day.day.slice(8)), ['21', '22']);
     h.checkIn(id);
     assert.equal(view(d, id).streak, 7);
   });
@@ -310,20 +310,21 @@ describe('a habit\'s days', () => {
   it('a miss inside the 45 days sets `missed`, and kept of says how the days really went', async () => {
     const { d, h } = await one();
     const id = h.add('Read', EVERY_DAY, 1)!;
-    // The week of the 9th: Mon, Tue, Thu and Sun. Wed and Fri are rest days; Saturday is the third empty day, a miss.
+    // The week of the 9th: Mon, Tue, Thu and Sun. Wed, Fri and Sat are empty: each a miss, as a habit has no rest days.
     on(d, id, ['09', '10', '12', '15', '16', '17', '18', '19', '20', '21', '22', '23']);
     const habit = view(d, id);
     assert.equal(habit.missed, true);
     assert.equal(habit.streak, 9, 'since the miss on the 14th');
     assert.deepEqual([habit.kept, habit.of], [12, 15]);
-    assert.deepEqual(habit.record.slice(2, 6).map((day) => [day.day.slice(8), day.done, day.rest]), [['11', false, true], ['12', true, false], ['13', false, true], ['14', false, false]]);
+    assert.deepEqual(habit.record.slice(2, 6).map((day) => [day.day.slice(8), day.done]), [['11', false], ['12', true], ['13', false], ['14', false]]);
   });
 
-  it('rest days alone are not a miss', async () => {
+  it('a habit has no rest days: one planned day left empty is a miss, as the focus streak would forgive it', async () => {
     const { d, h } = await one();
     const id = h.add('Read', EVERY_DAY, 1)!;
     on(d, id, ['16', '17', '19', '21', '22', '23']);
-    assert.equal(view(d, id).missed, false);
+    assert.equal(view(d, id).missed, true);
+    assert.equal(view(d, id).streak, 3, 'since the 20th');
     assert.deepEqual([view(d, id).kept, view(d, id).of], [6, 8]);
   });
 
@@ -348,13 +349,13 @@ describe('a habit\'s days', () => {
     // A device with its clock a few days fast checked in for Thursday. That day has not come: it shows nothing yet.
     on(d, id, ['26']);
     assert.deepEqual(view(d, id).week, [
-      { day: '2026-11-23', planned: true, count: 1, done: true, rest: false },
-      { day: '2026-11-24', planned: true, count: 0, done: false, rest: false },
-      { day: '2026-11-25', planned: true, count: 0, done: false, rest: false },
-      { day: '2026-11-26', planned: true, count: 0, done: false, rest: false },
-      { day: '2026-11-27', planned: true, count: 0, done: false, rest: false },
-      { day: '2026-11-28', planned: false, count: 0, done: false, rest: false },
-      { day: '2026-11-29', planned: false, count: 0, done: false, rest: false },
+      { day: '2026-11-23', planned: true, count: 1, done: true },
+      { day: '2026-11-24', planned: true, count: 0, done: false },
+      { day: '2026-11-25', planned: true, count: 0, done: false },
+      { day: '2026-11-26', planned: true, count: 0, done: false },
+      { day: '2026-11-27', planned: true, count: 0, done: false },
+      { day: '2026-11-28', planned: false, count: 0, done: false },
+      { day: '2026-11-29', planned: false, count: 0, done: false },
     ]);
   });
 
@@ -387,7 +388,7 @@ describe('a habit\'s days', () => {
     const habit = view(d, id);
     assert.deepEqual(habit.record, []);
     assert.deepEqual([habit.streak, habit.kept, habit.of, habit.missed], [0, 0, 0, false]);
-    assert.deepEqual(habit.today, { day: TODAY, planned: true, count: 0, done: false, rest: false, at: [], rounds: [{ round: 1, at: null, checkin: null }] });
+    assert.deepEqual(habit.today, { day: TODAY, planned: true, count: 0, done: false, at: [], rounds: [{ round: 1, at: null, checkin: null }] });
   });
 
   it('at local midnight today rolls over with nobody tapping: the count starts again and yesterday is in the record', async () => {

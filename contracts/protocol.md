@@ -633,7 +633,10 @@ Worked out on the device from `habit` and `checkin` rows.
 - A check-in on a day the habit is not planned for is kept and shown on that day, and counts for
   nothing else.
 - **The streak** is section 8's function with the habit's `days` as the mask and its done days as
-  the kept days, over the same 45 day window as the focus streak. The target used is today's, for
+  the kept days, over the same 45 day window as the focus streak, and **no rest days**: a habit is
+  a few minutes that make the day better (water, the sunset, the inbox), so a planned day not
+  done, a part-done one included, is a miss. Rest days, pinned or automatic, are the focus
+  streak's and a room's alone. The target used is today's, for
   every past day. A habit's planned days are counted from the day it was made, or from its first
   done day if that is earlier, so two habits made together read the same `of`. The habit row has
   no created field: the day it was made is the local day of the oldest stamp among its cells.
