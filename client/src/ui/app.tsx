@@ -143,6 +143,18 @@ export function App({ engine, focus, today, progress, habits, rooms, settings, i
   const account = engine.account.value;
   const sync = engine.sync.value;
   const unsent = engine.unsent.value;
+  // A dropped connection is said once it has lasted two seconds, or at once when the device says it
+  // has no network. The phone's app comes back from the background with a dead socket and has a new
+  // one within a second: "No connection" flashed over that, about nothing.
+  const down = sync === 'offline';
+  // Already offline when the screen is first drawn (opened with no network, a demo state): said at once.
+  const [lasted, setLasted] = useState(down);
+  useEffect(() => {
+    if (!down) return setLasted(false);
+    const wait = setTimeout(() => setLasted(true), 2000);
+    return () => clearTimeout(wait);
+  }, [down]);
+  const offline = down && (lasted || !navigator.onLine);
   // The server refused this device's token: the app still works, and Settings offers signing in again.
   const [again, setAgain] = useState(false);
 
@@ -165,8 +177,8 @@ export function App({ engine, focus, today, progress, habits, rooms, settings, i
 
   // In step says nothing. Catching up says nothing either: it is over before it could be read.
   const said = engine.unsaved.value
-    ? s.status.unsaved(s.device(), sync === 'offline')
-    : sync === 'offline'
+    ? s.status.unsaved(s.device(), offline)
+    : offline
       ? s.status.offline(unsent, s.device())
       : sync === 'signed-out'
         ? s.status.refused(s.device())

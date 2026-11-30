@@ -129,3 +129,4 @@ when it is done.
 - Demo sheet-subtask-carry: scrollIntoView then reading the box would miss under smooth scrolling; pass behavior 'instant' (code review, nit).
 - Day cards: laps of a purged task (task null) join the "Nothing in particular" card beside laps run for no task; key by the session's own task id if it shows up (code review, nit).
 - Theme: another open tab or the installed window keeps its old light or dark until reloaded; a 'storage' listener on heirloom-theme would carry a new pick across (code review, nit).
+- tests/e2e/today.spec.ts:313 fails on Tuesdays: "On chosen days" starts with today ticked, so clicking Tue turns it off. Pick a day that is not today. (seen 2026-12-01, fails on HEAD too)
