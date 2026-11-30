@@ -31,9 +31,12 @@ export type Act = 'pause' | 'resume' | 'stop' | Answer;
 
 /** The words on the countdown's buttons, and the timer's run they are drawn for. */
 export interface Actions {
-  pause: string;
+  /** A lap's only: a break never pauses. */
+  pause?: string;
   resume: string;
   stop: string;
+  /** In a break, Focus's "Start the next lap now" in the place of Pause: Focus has no Pause in a break. */
+  next?: string;
   /** Comes back with a tap, so the app can drop one made on a notification for a run since replaced. */
   run: string | null;
 }
@@ -82,7 +85,7 @@ export interface Words {
   /** A lap on a task the service knows, as the page says it: `{n}` its lap, `{e}` the estimate, `{title}`. */
   task: { lap: string; estimated: string; done: string };
   /** The countdown's buttons; `done` ends a break. */
-  actions: { pause: string; resume: string; stop: string; done: string };
+  actions: { pause: string; resume: string; stop: string; done: string; next: string };
   /** The bell's answers: the break by the lap's place in its set (0 to 3), the next lap, done for now. */
   answer: { break: string[]; next: string; rest: string };
   /** A paused phase: "Paused, {t} left". */

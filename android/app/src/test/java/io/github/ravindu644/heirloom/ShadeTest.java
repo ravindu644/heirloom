@@ -43,7 +43,7 @@ public class ShadeTest {
         + "\"break\":\"Break over.\"},"
         + "\"during\":{\"work\":\"A lap\",\"short\":\"Short break\",\"long\":\"Long break\"},"
         + "\"task\":{\"lap\":\"Lap {n}: {title}\",\"estimated\":\"Lap {n}, {e} estimated: {title}\",\"done\":\"Lap {n} done: {title}\"},"
-        + "\"actions\":{\"pause\":\"Pause\",\"resume\":\"Resume\",\"stop\":\"Stop\",\"done\":\"Done for now\"},"
+        + "\"actions\":{\"pause\":\"Pause\",\"resume\":\"Resume\",\"stop\":\"Stop\",\"done\":\"Done for now\",\"next\":\"Start the next lap now\"},"
         + "\"answer\":{\"break\":[\"Take five\",\"Take five\",\"Take five\",\"Take 15 minutes\"],\"next\":\"Start the next lap\",\"rest\":\"Done for now\"},"
         + "\"call\":{\"title\":\"{name} calls a lap at {time}\",\"body\":\"{room}\",\"in\":\"I'm in\",\"out\":\"I'm out\","
         + "\"youre\":\"You're in. It starts at {time}.\",\"unreached\":\"Could not reach your server.\"},"
@@ -221,6 +221,9 @@ public class ShadeTest {
         assertEquals("Break over.", b.getString("title"));
         assertEquals("Short break", b.getString("during"));
         assertEquals("Done for now", b.getJSONObject("actions").getString("stop"));
+        assertEquals("a break offers Focus's way on, not Pause", "Start the next lap now", b.getJSONObject("actions").getString("next"));
+        assertFalse("a lap has Pause and no other", r.getJSONObject("actions").has("next"));
+        assertFalse("a break has no Pause to offer", b.getJSONObject("actions").has("pause"));
 
         assertNull(Shade.ringFor(json("{\"phase\":\"idle\",\"set_index\":2}"), WORDS, T0, 0));
         assertNull("no templates yet: nothing is guessed", Shade.ringFor(lap(T0, 0), null, T0, 0));

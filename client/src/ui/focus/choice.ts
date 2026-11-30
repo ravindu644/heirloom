@@ -1,5 +1,6 @@
 import { effect, signal } from '@preact/signals';
 import type { ReadonlySignal } from '@preact/signals';
+import type { TaskView, Today } from '../../sync/today.ts';
 
 /**
  * The task Start will begin, when that is not simply Today's next one: null inside is a lap for
@@ -27,4 +28,17 @@ export function followLaps(timer: { state: ReadonlySignal<{ phase: string; run: 
     if (phase === 'work' && run !== seen) picked.value = task === null ? null : { day: day(), task };
     seen = run;
   });
+}
+
+/**
+ * Today's open tasks a lap can be started on, and the one the next lap is for: the one chosen on
+ * Focus or the one the last lap was on, while it is still one of them, and Today's next one
+ * otherwise. Focus draws it; the phone's "Start the next lap now" in a break starts the same one.
+ */
+export function chooseFrom(today: Pick<Today, 'next' | 'later' | 'day'>): { open: TaskView[]; chosen: TaskView | null } {
+  const nextTask = today.next.value;
+  const open = [nextTask, ...today.later.value].filter((task): task is TaskView => !!task && !task.running);
+  const pick = picked.value;
+  const kept = pick?.day === today.day.value && (pick.task === null || open.some((task) => task.id === pick.task));
+  return { open, chosen: kept ? (open.find((task) => task.id === pick.task) ?? null) : nextTask };
 }

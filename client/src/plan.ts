@@ -27,7 +27,7 @@ export function planFor({ state, view, on, today, lengths, ahead }: PlanFrom): R
   const during = !work ? ring.breakRunning(state.phase === 'long') : on ? ring.lapOn(on.title, on.laps + 1, on.estimate) : ring.lapOn(null, today, null);
   // A break is left the way Focus leaves it: "Done for now". The buttons name the run they were
   // drawn for: a notification can outlive it, and a tap on a stale one must not act on the next.
-  const actions = { pause: ring.pause, resume: ring.resume, stop: work ? ring.stop : ring.breakStop, run: state.run };
+  const actions = { ...(work ? { pause: ring.pause } : { next: ring.lapNow }), resume: ring.resume, stop: work ? ring.stop : ring.breakStop, run: state.run };
   // Paused: no bell, and a notification that stands still, to resume or stop from.
   if (view.paused) return { paused: true, during, left: ring.paused(view.left_ms), actions };
   if (view.ends_at === null) return null;

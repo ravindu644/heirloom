@@ -158,10 +158,12 @@ final class Shade {
         }
         JSONObject a = w.getJSONObject("actions");
         JSONObject actions = new JSONObject()
-            .put("pause", a.optString("pause"))
             .put("resume", a.optString("resume"))
             .put("stop", work ? a.optString("stop") : a.optString("done", a.optString("stop")))
             .put("run", s.opt("run") == null ? JSONObject.NULL : s.opt("run"));
+        // A break has no Pause, as Focus has none: "Start the next lap now" stands in its place.
+        if (work) actions.put("pause", a.optString("pause"));
+        else if (!a.optString("next").isEmpty()) actions.put("next", a.optString("next"));
         if (v.paused) {
             return new JSONObject().put("paused", true).put("during", during).put("left", fill(w.optString("left"), "t", clock(v.left))).put("actions", actions);
         }
@@ -993,7 +995,10 @@ final class Shade {
         JSONObject actions = ring.optJSONObject("actions");
         if (actions != null) {
             String run = actions.isNull("run") ? null : actions.optString("run");
-            for (String act : running ? new String[] { "pause", "stop" } : new String[] { "resume", "stop" }) builder.addAction(button(c, act, actions.optString(act), run, 0));
+            // A break never pauses (core/timer.ts) and its plan carries no Pause: with no word for
+            // "Start the next lap now" yet (words kept from before an update) it has Done for now alone.
+            String first = !running ? "resume" : actions.has("next") ? "next" : actions.has("pause") ? "pause" : null;
+            for (String act : new String[] { first, "stop" }) if (act != null) builder.addAction(button(c, act, actions.optString(act), run, 0));
         }
         NotificationManagerCompat nm = NotificationManagerCompat.from(c);
         try {

@@ -19,7 +19,7 @@ import { Panel } from '../kit/panel.tsx';
 import { Race, SplitChip } from '../kit/race.tsx';
 import * as s from '../strings.ts';
 import { useTick } from '../tick.ts';
-import { followLaps, picked } from './choice.ts';
+import { chooseFrom, followLaps, picked } from './choice.ts';
 import { dayOf, stopSaid } from './stopped.ts';
 import css from './focus.module.css';
 
@@ -100,14 +100,10 @@ export function FocusScreen({ engine, focus, today, rooms, settings }: { engine:
   // and its name and project, for as long as it is in Recently deleted (the core's KEPT_MS).
   const tasks = [today.running.value, today.next.value, ...today.later.value, ...today.done.value, ...today.upcoming.value, ...today.deleted.value];
   const lapTask = (state.task && tasks.find((task) => task?.id === state.task)) || null;
-  const nextTask = today.next.value;
   // The task the next lap is for: the one chosen here or the one the last lap was on, while it
   // is still one of today's open tasks, and Today's next one otherwise. Before a start it can be
   // changed: any of today's open ones, or none.
-  const open = [nextTask, ...today.later.value].filter((task): task is TaskView => !!task && !task.running);
-  const pick = picked.value;
-  const kept = pick?.day === today.day.value && (pick.task === null || open.some((task) => task.id === pick.task));
-  const chosen = kept ? (open.find((task) => task.id === pick.task) ?? null) : nextTask;
+  const { open, chosen } = chooseFrom(today);
   const choose = (task: string | null) => {
     picked.value = { day: today.day.value, task };
     setChoosing(false);

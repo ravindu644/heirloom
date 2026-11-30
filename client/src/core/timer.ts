@@ -97,7 +97,8 @@ export function act(state: TimerState, action: TimerAction, now: number): TimerS
         set_index: action.phase !== 'work' ? state.set_index : action.new_set ? 0 : nextLap(state, now),
       };
     case 'pause':
-      return state.phase === 'idle' || paused || over ? state : { ...state, paused_at: now };
+      // Only a lap pauses. A break is skipped or ended, never held: Focus has no Pause in one (the user).
+      return state.phase !== 'work' || paused || over ? state : { ...state, paused_at: now };
     case 'resume':
       return state.paused_at === null
         ? state

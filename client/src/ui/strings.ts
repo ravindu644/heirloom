@@ -228,6 +228,8 @@ export const ring = {
   lapOnDone: (title: string, lap: number | string) => `Lap ${lap} done: ${title}`,
   // The way out of a break, from the notification: the words Focus has for it.
   breakStop: focus.doneForNow,
+  // A break's countdown has no Pause, as Focus has none: its way on is Focus's.
+  lapNow: focus.startLapNow,
   breakRunning: (long: boolean) => (long ? focus.longBreak : focus.shortBreak),
   // The two kinds of notification, as the phone's settings list them.
   bellChannel: 'Bell',

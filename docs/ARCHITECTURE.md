@@ -174,12 +174,15 @@ else does). Stamps are the timer cell's stamp, compared as plain strings (protoc
   rings in-page instead).
 - `call({ id, at, title, body } | null)`: the soonest called lap you are in, `at` in this
   device's time. Null takes it off.
-- `keep({ server, account, token, device, cursor, on, words } | null)`: what the service needs.
+- `keep({ server, account, token, device, cursor, on, words, tasks? } | null)`: what the service needs.
   `account` is the account id: any change of `server`, `account` or `token` wipes everything the
-  native side holds (stamp, cursor, alarms). `on` is the switch and Ring here together. Null is a
+  native side holds (stamp, cursor, alarms). `on` is the switch and Ring here together. `tasks`,
+  Today's tasks with their laps' rows, comes only while the page is in step (2 s after a change);
+  the service keeps it up to date from the cells it hears, to name a lap started elsewhere. Null is a
   sign-out: stop, wipe. `words` are the templates, all from `strings.ts`:
-  `{ bell: { lap[4], take[4], next[4], break }, during: { work, short, long }, actions: { pause,
-  resume, stop, done }, left: "Paused, {t} left", note: { title: "{room}", body: "{name}: {text}" },
+  `{ bell: { lap[4], take[4], next[4], break }, during: { work, short, long }, task: { lap,
+  estimated, done } ("Lap {n}, {e} estimated: {title}"), actions: { pause, resume, stop, done,
+  next } (a break's countdown has `next`, "Start the next lap now", and never Pause), left: "Paused, {t} left", note: { title: "{room}", body: "{name}: {text}" },
   call: { title: "{name} calls a lap at {time}", body: "{room}" }, starts: { title, body: "{room}",
   with: "{room}, with {name}" }, keeping, channels: { keep, rooms } }`. OkHttp is pinned at 5.4
   while compileSdk is 36 (5.5 wants 37).

@@ -24,7 +24,7 @@ test('a lap on a task: the countdown and the bell both count the task, the title
   assert.equal(ring.during, 'Lap 1, 3 estimated: Essay draft');
   assert.equal(ring.title, 'Lap 1 done: Essay draft');
   assert.equal(ring.body, result.take(5 * MIN));
-  assert.deepEqual(ring.actions, { pause: 'Pause', resume: 'Resume', stop: 'Stop', run: 'w' });
+  assert.deepEqual(ring.actions, { pause: 'Pause', resume: 'Resume', stop: 'Stop', run: 'w' }, 'a lap has Pause, and no Start the next lap now');
   // The end is moved from the server's clock to the device's.
   assert.equal(ring.at, T0 + 25 * MIN - 2000);
   assert.deepEqual(ring.push, { run: 'w', at: T0 + 25 * MIN });
@@ -91,6 +91,9 @@ test('a break: its name, what is next said with its noun, and the way out worded
   assert.equal(ring.title, 'Break over.');
   assert.equal(ring.body, 'Time for the next lap.');
   assert.equal(ring.actions?.stop, 'Done for now');
+  // Focus has no Pause in a break: the notification offers what Focus does in its place.
+  assert.equal(ring.actions?.next, 'Start the next lap now');
+  assert.equal(ring.actions?.pause, undefined, 'a break never pauses');
 });
 
 test('a lap whose bell has gone and is not yet answered still has its plan, for the moment the alarm is due', () => {

@@ -6,6 +6,7 @@ import { heldTaps, isPaused, type Keep } from './platform/notifier.ts';
 import { serverChoice, startApp } from './sync/browser.ts';
 import type { Focus } from './sync/focus.ts';
 import { App, Elsewhere } from './ui/app.tsx';
+import { chooseFrom } from './ui/focus/choice.ts';
 import { FirstRun } from './ui/welcome.tsx';
 import { planFor } from './plan.ts';
 import { clock, result, ring, room } from './ui/strings.ts';
@@ -156,7 +157,7 @@ async function start() {
           bell: bellWords(),
           during: { work: ring.lapElsewhere, short: ring.breakRunning(false), long: ring.breakRunning(true) },
           task: { lap: ring.lapOn('{title}', '{n}', null), estimated: ring.lapOn('{title}', '{n}', '{e}'), done: ring.lapOnDone('{title}', '{n}') },
-          actions: { pause: ring.pause, resume: ring.resume, stop: ring.stop, done: ring.breakStop },
+          actions: { pause: ring.pause, resume: ring.resume, stop: ring.stop, done: ring.breakStop, next: ring.lapNow },
           answer: { break: answerBreaks(), next: ring.startNext, rest: ring.breakStop },
           // The service fills in the time left, as the clock reads it.
           left: ring.paused(0).replace(clock(0), '{t}'),
@@ -243,7 +244,8 @@ async function start() {
       if (act === 'pause') focus.pause();
       else if (act === 'resume') focus.resume();
       else if (act === 'break') focus.start();
-      else if (act === 'next') focus.start(app.today.next.peek()?.id ?? null);
+      // The task Focus would start: chosen there, or the last lap's, or Today's next.
+      else if (act === 'next') focus.start(untracked(() => chooseFrom(app.today).chosen?.id ?? null));
       else focus.stop();
     },
   );

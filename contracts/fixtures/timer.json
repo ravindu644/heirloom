@@ -1448,6 +1448,66 @@
      }
     }
    ]
+  },
+  {
+   "name": "a break cannot be paused: a pause sent in one does nothing, from any device or an old notification",
+   "steps": [
+    {
+     "at": 1800000000000,
+     "do": "start",
+     "phase": "short",
+     "run": "run-1",
+     "task": null,
+     "planned_ms": 300000
+    },
+    {
+     "at": 1800000060000,
+     "do": "pause"
+    },
+    {
+     "at": 1800000120000,
+     "expect": {
+      "phase": "short",
+      "paused": false,
+      "left_ms": 180000,
+      "ends_at": 1800000300000
+     }
+    }
+   ]
+  },
+  {
+   "name": "a break already paused, by a build that allowed it, still resumes: it is never stuck",
+   "from": {
+    "phase": "short",
+    "run": "run-1",
+    "task": null,
+    "started": 1800000000000,
+    "paused_at": 1800000060000,
+    "paused_ms": 0,
+    "planned_ms": 300000,
+    "set_index": 0
+   },
+   "steps": [
+    {
+     "at": 1800000120000,
+     "expect": {
+      "paused": true,
+      "left_ms": 240000
+     }
+    },
+    {
+     "at": 1800000120000,
+     "do": "resume"
+    },
+    {
+     "at": 1800000120000,
+     "expect": {
+      "paused": false,
+      "left_ms": 240000,
+      "ends_at": 1800000360000
+     }
+    }
+   ]
   }
  ]
 }
