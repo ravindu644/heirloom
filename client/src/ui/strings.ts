@@ -223,9 +223,9 @@ export const ring = {
   stop: 'Stop',
   paused: (ms: number) => `Paused, ${clock(ms)} left`,
   // What the lap is for, with the task's own count: "Lap 1 of 4" alone was read as its estimate.
-  lapOn: (title: string | null, lap: number, estimate: number | null) => (title === null ? `Lap ${lap} today` : `Lap ${lap}${estimate === null ? '' : `, ${estimate} estimated`}: ${title}`),
+  lapOn: (title: string | null, lap: number | string, estimate: number | string | null) => (title === null ? `Lap ${lap} today` : `Lap ${lap}${estimate === null ? '' : `, ${estimate} estimated`}: ${title}`),
   // The bell's line for a lap on a task. The title stands last, where the phone may cut it.
-  lapOnDone: (title: string, lap: number) => `Lap ${lap} done: ${title}`,
+  lapOnDone: (title: string, lap: number | string) => `Lap ${lap} done: ${title}`,
   // The way out of a break, from the notification: the words Focus has for it.
   breakStop: focus.doneForNow,
   breakRunning: (long: boolean) => (long ? focus.longBreak : focus.shortBreak),

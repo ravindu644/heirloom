@@ -42,6 +42,7 @@ public class ShadeTest {
         + "\"next\":[\"Time for the next lap.\",\"Time for the next lap.\",\"Time for the next lap.\",\"Time for the next lap.\"],"
         + "\"break\":\"Break over.\"},"
         + "\"during\":{\"work\":\"A lap\",\"short\":\"Short break\",\"long\":\"Long break\"},"
+        + "\"task\":{\"lap\":\"Lap {n}: {title}\",\"estimated\":\"Lap {n}, {e} estimated: {title}\",\"done\":\"Lap {n} done: {title}\"},"
         + "\"actions\":{\"pause\":\"Pause\",\"resume\":\"Resume\",\"stop\":\"Stop\",\"done\":\"Done for now\"},"
         + "\"answer\":{\"break\":[\"Take five\",\"Take five\",\"Take five\",\"Take 15 minutes\"],\"next\":\"Start the next lap\",\"rest\":\"Done for now\"},"
         + "\"call\":{\"title\":\"{name} calls a lap at {time}\",\"body\":\"{room}\",\"in\":\"I'm in\",\"out\":\"I'm out\","
@@ -139,6 +140,64 @@ public class ShadeTest {
         assertArrayEquals(new int[] { 0, 2 }, Shade.bell(given(1, at, "Lap done."), ring(at + 5 * MIN, "Break over."), at, false));
         // And the ids take turns: no more than two bells are ever held.
         assertArrayEquals(new int[] { 0, 1 }, Shade.bell(given(2, at + 5 * MIN, "Break over."), ring(at + 30 * MIN, "Lap done."), at + 5 * MIN, false));
+    }
+
+    private static JSONObject cell(String dataset, String row, String field, Object value) throws Exception {
+        return new JSONObject().put("dataset", dataset).put("row", row).put("field", field).put("value", value);
+    }
+
+    private static JSONArray session(String row, String kind, String task) throws Exception {
+        return new JSONArray().put(cell("session", row, "kind", kind)).put(cell("session", row, "task", task)).put(cell("session", row, "outcome", "rang"));
+    }
+
+    @Test
+    public void aLapStartedElsewhereIsNamedAsThePageNamesItOnceTheServiceKnowsItsTask() throws Exception {
+        // The page handed over one task with five laps; then, while it was closed, the laptop rang a
+        // sixth, made a new task, and a break on the old one left a row that is no lap.
+        JSONObject pending = new JSONObject();
+        JSONObject tasks = json("{\"html\":{\"title\":\"HTML refresh\",\"estimate\":8,\"laps\":{\"a\":\"rang\",\"b\":\"rang\",\"c\":\"rang\",\"d\":\"stopped\",\"e\":\"rang\"}}}");
+        Shade.learn(tasks, pending, session("f", "work", "html"));
+        Shade.learn(tasks, pending, session("g", "short", "html"));
+        Shade.learn(tasks, pending, new JSONArray().put(cell("task", "css", "title", "CSS grid")).put(cell("task", "css", "estimate", JSONObject.NULL)));
+        // Heard again after a read from 0: still one lap.
+        Shade.learn(tasks, pending, session("f", "work", "html"));
+
+        JSONObject r = Shade.ringFor(lap(T0, 0).put("task", "html").put("run", "run-7"), WORDS, T0 + MIN, 0, null, tasks);
+        assertEquals("Lap 7, 8 estimated: HTML refresh", r.getString("during"));
+        assertEquals("Lap 7 done: HTML refresh", r.getString("title"));
+        assertEquals("Lap 1: CSS grid", Shade.ringFor(lap(T0, 0).put("task", "css"), WORDS, T0 + MIN, 0, null, tasks).getString("during"));
+
+        // A lap moved to another task goes with it, one set aside is no lap, and the run's own
+        // row (a stop it has gone on past) is not counted before it.
+        Shade.learn(tasks, pending, new JSONArray().put(cell("session", "a", "task", "css")));
+        Shade.learn(tasks, pending, new JSONArray().put(cell("session", "b", "outcome", "void")));
+        assertEquals("Lap 4, 8 estimated: HTML refresh", Shade.ringFor(lap(T0, 0).put("task", "html").put("run", "d"), WORDS, T0 + MIN, 0, null, tasks).getString("during"));
+        assertEquals("Lap 2: CSS grid", Shade.ringFor(lap(T0, 0).put("task", "css"), WORDS, T0 + MIN, 0, null, tasks).getString("during"));
+
+        // A lap that rang and was extended is still a lap, as the page counts it.
+        assertEquals("Lap 5, 8 estimated: HTML refresh", Shade.ringFor(lap(T0, 0).put("task", "html").put("run", "e"), WORDS, T0 + MIN, 0, null, tasks).getString("during"));
+
+        // A task done or deleted elsewhere is not named; the page would say "Lap N today".
+        Shade.learn(tasks, pending, new JSONArray().put(cell("task", "css", "done", T0)));
+        assertEquals("A lap", Shade.ringFor(lap(T0, 0).put("task", "css"), WORDS, T0 + MIN, 0, null, tasks).getString("during"));
+
+        // Done is gone for good, even when its title is heard after; deleted is a time, as done is.
+        Shade.learn(tasks, pending, new JSONArray().put(cell("task", "css", "title", "CSS grid, again")));
+        assertEquals("A lap", Shade.ringFor(lap(T0, 0).put("task", "css"), WORDS, T0 + MIN, 0, null, tasks).getString("during"));
+        Shade.learn(tasks, pending, new JSONArray().put(cell("task", "html", "deleted", T0)));
+        assertEquals("A lap", Shade.ringFor(lap(T0, 0).put("task", "html"), WORDS, T0 + MIN, 0, null, tasks).getString("during"));
+
+        // A row whose kind and task come in two frames, as a long catch-up cuts them, is still a lap.
+        Shade.learn(tasks, pending, new JSONArray().put(cell("task", "js", "title", "JS")));
+        Shade.learn(tasks, pending, new JSONArray().put(cell("session", "h", "kind", "work")));
+        Shade.learn(tasks, pending, new JSONArray().put(cell("session", "h", "task", "js")).put(cell("session", "h", "outcome", "rang")));
+        assertEquals("Lap 2: JS", Shade.ringFor(lap(T0, 0).put("task", "js"), WORDS, T0 + MIN, 0, null, tasks).getString("during"));
+        assertEquals("nothing is left waiting once a row is whole", 0, pending.length());
+
+        // A task it does not know, no task, or no table: never a guess.
+        assertEquals("A lap", Shade.ringFor(lap(T0, 0).put("task", "elsewhere"), WORDS, T0 + MIN, 0, null, tasks).getString("during"));
+        assertEquals("A lap", Shade.ringFor(lap(T0, 0), WORDS, T0 + MIN, 0, null, tasks).getString("during"));
+        assertEquals("Lap done.", Shade.ringFor(lap(T0, 0).put("task", "html"), WORDS, T0 + MIN, 0, null, null).getString("title"));
     }
 
     @Test

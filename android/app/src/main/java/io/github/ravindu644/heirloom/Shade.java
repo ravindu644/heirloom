@@ -128,6 +128,11 @@ final class Shade {
 
     /** `auto`: settings.auto_break and auto_work, { break, work }, from keep(). */
     static JSONObject ringFor(JSONObject s, JSONObject w, long now, long offset, JSONObject auto) throws JSONException {
+        return ringFor(s, w, now, offset, auto, null);
+    }
+
+    /** `tasks`: the page's tasks by id, { title, estimate, laps: { row id: outcome } }, as learn() keeps them. */
+    static JSONObject ringFor(JSONObject s, JSONObject w, long now, long offset, JSONObject auto, JSONObject tasks) throws JSONException {
         if (s == null || w == null) return null;
         String phase = s.optString("phase", "idle");
         if ("idle".equals(phase)) return null;
@@ -135,6 +140,22 @@ final class Shade {
         boolean work = "work".equals(phase);
         int i = Math.max(0, Math.min(3, s.optInt("set_index")));
         String during = w.getJSONObject("during").optString(phase);
+        // A lap on a task the service knows is said as the page says it: its lap on that task, one
+        // more than its rows, less this run's own unless it rang (a stop the run has gone on past).
+        JSONObject t = work && tasks != null && s.opt("task") instanceof String ? tasks.optJSONObject(s.optString("task")) : null;
+        if (t != null && t.optBoolean("gone")) t = null;
+        JSONObject named = w.optJSONObject("task");
+        String title = t == null || named == null ? "" : t.optString("title");
+        String n = "";
+        if (!title.isEmpty()) {
+            JSONObject laps = t.optJSONObject("laps");
+            String run = s.optString("run");
+            int done = laps == null ? 0 : laps.length() - (laps.has(run) && !"rang".equals(laps.optString(run)) ? 1 : 0);
+            n = String.valueOf(done + 1);
+            during = t.isNull("estimate")
+                ? fill(named.optString("lap"), "n", n, "title", title)
+                : fill(named.optString("estimated"), "n", n, "e", String.valueOf(t.optInt("estimate")), "title", title);
+        }
         JSONObject a = w.getJSONObject("actions");
         JSONObject actions = new JSONObject()
             .put("pause", a.optString("pause"))
@@ -148,7 +169,7 @@ final class Shade {
         JSONObject b = w.getJSONObject("bell");
         return new JSONObject()
             .put("at", v.ends - offset)
-            .put("title", work ? b.getJSONArray("lap").optString(i) : b.optString("break"))
+            .put("title", !work ? b.optString("break") : title.isEmpty() ? b.getJSONArray("lap").optString(i) : fill(named.optString("done"), "n", n, "title", title))
             .put("body", (work ? b.getJSONArray("take") : b.getJSONArray("next")).optString(i))
             .put("during", during)
             .put("actions", actions)
@@ -309,7 +330,7 @@ final class Shade {
     static synchronized void heard(Context c, String stamp, JSONObject state) {
         JSONObject h = held(c);
         try {
-            offer(c, stamp, state, ringFor(state, h.optJSONObject("words"), System.currentTimeMillis(), h.optLong("offset"), h.optJSONObject("auto")), false);
+            offer(c, stamp, state, ringFor(state, h.optJSONObject("words"), System.currentTimeMillis(), h.optLong("offset"), h.optJSONObject("auto"), h.optJSONObject("tasks")), false);
         } catch (JSONException ignored) {
             // Templates missing a part: nothing is drawn from them.
         }
@@ -383,6 +404,8 @@ final class Shade {
         if (k != null) {
             try {
                 for (String key : new String[] { "server", "account", "token", "device", "on", "words", "ringing", "auto" }) h.put(key, k.opt(key));
+                // Left out while the page is not in step: what the service has heard since stands.
+                if (k.has("tasks")) h.put("tasks", k.opt("tasks"));
                 // The page's cursor only starts a fresh one: after that the service reads on from its own.
                 if (h.optLong("cursor") == 0) h.put("cursor", k.optLong("cursor"));
                 // With the service off, nothing but the page will ever take a call back.
@@ -486,6 +509,19 @@ final class Shade {
         JSONObject h = held(c);
         long next = cursor(h.optLong("cursor"), from, to);
         if (next < 0) return false;
+        JSONObject tasks = h.optJSONObject("tasks");
+        if (tasks != null) {
+            JSONObject pending = h.optJSONObject("pending");
+            if (pending == null) {
+                pending = new JSONObject();
+                try {
+                    h.put("pending", pending);
+                } catch (JSONException ignored) {
+                    // put never throws for an object.
+                }
+            }
+            learn(tasks, pending, cells);
+        }
         JSONObject timer = null;
         for (int i = 0; cells != null && i < cells.length(); i++) {
             JSONObject cell = cells.optJSONObject(i);
@@ -500,6 +536,80 @@ final class Shade {
         }
         save(c);
         return true;
+    }
+
+    /**
+     * The page's tasks, kept up to date from a cells frame: a title or an estimate as it is now, a
+     * task made elsewhere since, and the rows of laps on them, id to outcome (a `work` row, moved
+     * when its task changes, gone when set aside). A task done or deleted stays as `gone`, so a
+     * title heard after it does not bring it back. A row's `kind` and `task` may come in two frames:
+     * `pending` holds what is known of it until both are. Taking a row out first keeps one heard
+     * twice, after a read from 0, from counting twice. A lap counted again after being set aside,
+     * or a task opened again, waits for the page.
+     */
+    static void learn(JSONObject tasks, JSONObject pending, JSONArray cells) {
+        if (cells == null) return;
+        try {
+            JSONObject outcomes = new JSONObject();
+            JSONObject moved = new JSONObject();
+            for (int i = 0; i < cells.length(); i++) {
+                JSONObject cell = cells.optJSONObject(i);
+                if (cell == null) continue;
+                String row = cell.optString("row"), field = cell.optString("field");
+                Object value = cell.opt("value");
+                boolean set = value != null && value != JSONObject.NULL;
+                if ("task".equals(cell.optString("dataset"))) {
+                    JSONObject t = tasks.optJSONObject(row);
+                    if (("done".equals(field) || "deleted".equals(field)) && set) tasks.put(row, new JSONObject().put("gone", true));
+                    if ((!"title".equals(field) && !"estimate".equals(field)) || (t != null && t.optBoolean("gone"))) continue;
+                    if (t == null) tasks.put(row, t = new JSONObject().put("title", "").put("estimate", JSONObject.NULL).put("laps", new JSONObject()));
+                    t.put(field, set ? value : JSONObject.NULL);
+                } else if ("session".equals(cell.optString("dataset"))) {
+                    if ("outcome".equals(field) && value instanceof String) outcomes.put(row, value);
+                    if (!"kind".equals(field) && !"task".equals(field)) continue;
+                    JSONObject p = pending.optJSONObject(row);
+                    if (p == null) pending.put(row, p = new JSONObject());
+                    p.put(field, set ? value : JSONObject.NULL);
+                    if ("task".equals(field)) moved.put(row, true);
+                }
+            }
+            for (Iterator<String> it = moved.keys(); it.hasNext(); ) {
+                String row = it.next();
+                String was = drop(tasks, row);
+                if (was != null) pending.getJSONObject(row).put("kind", "work").put("outcome", was);
+            }
+            for (Iterator<String> it = pending.keys(); it.hasNext(); ) {
+                String row = it.next();
+                JSONObject p = pending.getJSONObject(row);
+                if (!p.has("kind") || !p.has("task")) continue;
+                it.remove();
+                JSONObject t = "work".equals(p.opt("kind")) && p.opt("task") instanceof String ? tasks.optJSONObject(p.getString("task")) : null;
+                JSONObject laps = t == null ? null : t.optJSONObject("laps");
+                if (laps != null) laps.put(row, outcomes.optString(row, p.optString("outcome")));
+            }
+            for (Iterator<String> it = outcomes.keys(); it.hasNext(); ) {
+                String row = it.next(), outcome = outcomes.getString(row);
+                if ("void".equals(outcome)) drop(tasks, row);
+                else for (Iterator<String> ts = tasks.keys(); ts.hasNext(); ) {
+                    JSONObject t = tasks.optJSONObject(ts.next());
+                    JSONObject laps = t == null ? null : t.optJSONObject("laps");
+                    if (laps != null && laps.has(row)) laps.put(row, outcome);
+                }
+            }
+        } catch (JSONException ignored) {
+            // put never throws for these values, and every pending row was put there above.
+        }
+    }
+
+    /** Takes a row out of every task's laps; its outcome, or null when it was in none. */
+    private static String drop(JSONObject tasks, String row) {
+        String was = null;
+        for (Iterator<String> it = tasks.keys(); it.hasNext(); ) {
+            JSONObject t = tasks.optJSONObject(it.next());
+            JSONObject laps = t == null ? null : t.optJSONObject("laps");
+            if (laps != null && laps.has(row)) was = String.valueOf(laps.remove(row));
+        }
+        return was;
     }
 
     /**

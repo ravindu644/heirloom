@@ -359,6 +359,7 @@ describe('keeping step while closed', () => {
   const words = {
     bell: { lap: [], take: [], next: [], break: '' },
     during: { work: 'A lap', short: 'Short break', long: 'Long break' },
+    task: { lap: 'Lap {n}: {title}', estimated: 'Lap {n}, {e} estimated: {title}', done: 'Lap {n} done: {title}' },
     actions: { pause: 'Pause', resume: 'Resume', stop: 'Stop', done: 'Done for now' },
     answer: { break: ['Take five', 'Take five', 'Take five', 'Take 15 minutes'], next: 'Start the next lap', rest: 'Done for now' },
     left: 'Paused, {t} left',

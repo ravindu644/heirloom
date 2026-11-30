@@ -79,6 +79,8 @@ export interface Words {
   bell: { lap: string[]; take: string[]; next: string[]; break: string };
   /** Over the countdown of a lap started elsewhere, before the app has its task. */
   during: { work: string; short: string; long: string };
+  /** A lap on a task the service knows, as the page says it: `{n}` its lap, `{e}` the estimate, `{title}`. */
+  task: { lap: string; estimated: string; done: string };
   /** The countdown's buttons; `done` ends a break. */
   actions: { pause: string; resume: string; stop: string; done: string };
   /** The bell's answers: the break by the lap's place in its set (0 to 3), the next lap, done for now. */
@@ -108,6 +110,8 @@ export interface Keep {
   ringing: { sound: Sound; vibrate: boolean; silent: boolean };
   /** settings.auto_break and auto_work: a bell that starts the next phase by itself offers only "Done for now". */
   auto: { break: boolean; work: boolean };
+  /** The tasks Today lists, by id: what the service needs to name a lap started elsewhere. `laps`: their laps' rows, id to outcome. Left out while not in step: the service keeps what it holds. */
+  tasks?: Record<string, { title: string; estimate: number | null; laps: Record<string, string> }>;
 }
 
 /** A plan closer than this to now is a phase already ending, such as a tap on finish: no bell. */

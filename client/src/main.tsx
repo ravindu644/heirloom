@@ -2,7 +2,7 @@ import './old-browsers.ts';
 import { computed, effect, signal, untracked } from '@preact/signals-core';
 import { render } from 'preact';
 import { onFront, setNight, startPlatform } from './platform/index.ts';
-import { heldTaps, isPaused } from './platform/notifier.ts';
+import { heldTaps, isPaused, type Keep } from './platform/notifier.ts';
 import { serverChoice, startApp } from './sync/browser.ts';
 import type { Focus } from './sync/focus.ts';
 import { App, Elsewhere } from './ui/app.tsx';
@@ -107,6 +107,38 @@ async function start() {
   // The phone's background service keeps step as this device, with the words it says things in
   // while the page is not there (ARCHITECTURE section 6). Sent again when any of it changes; a
   // sign-out sends null, which stops it and wipes what it held.
+  // With the tasks Today lists and their laps' rows, it names a lap started on the laptop as the
+  // page would ("Lap 6, 8 estimated: ..."), not "A lap", and keeps them up to date from the cells
+  // it hears. Read as one string so a second's tick changes nothing; handed over only while in
+  // step, never a copy older than what the service has heard; and 2 s after the last change, so a
+  // title typed in a sheet is not sent at each letter.
+  const sessionRows = engine.rows('session');
+  // Apart from the list, which is made again at every tick of a lap: this walks every row there is.
+  const lapsByTask = computed(() => {
+    const laps = new Map<string, Record<string, string>>();
+    for (const [id, row] of sessionRows.value) {
+      if (row.kind !== 'work' || row.outcome === 'void' || typeof row.task !== 'string' || typeof row.outcome !== 'string') continue;
+      const mine = laps.get(row.task) ?? {};
+      mine[id] = row.outcome;
+      laps.set(row.task, mine);
+    }
+    return laps;
+  });
+  const listedTasks = computed(() => {
+    if (engine.sync.value !== 'in-step') return '';
+    const laps = lapsByTask.value;
+    const listed = [...app.today.list.value, ...app.today.upcoming.value];
+    return JSON.stringify(Object.fromEntries(listed.map((t) => [t.id, { title: t.title, estimate: t.estimate, laps: laps.get(t.id) ?? {} }])));
+  });
+  const handed = signal<Keep['tasks'] | undefined>(undefined);
+  let handing: ReturnType<typeof setTimeout> | undefined;
+  effect(() => {
+    const tasks = listedTasks.value;
+    clearTimeout(handing);
+    // Out of step, nothing is handed at once: a copy kept from before could undo what the service has heard since.
+    if (!tasks) handed.value = undefined;
+    else handing = setTimeout(() => (handed.value = JSON.parse(tasks) as Keep['tasks']), 2000);
+  });
   effect(() => {
     const link = engine.link.value;
     const on = settings.keepInStep.value && settings.ringHere.value;
@@ -119,9 +151,11 @@ async function start() {
         on,
         ringing,
         auto: { break: settings.all.value.auto_break, work: settings.all.value.auto_work },
+        tasks: handed.value,
         words: {
           bell: bellWords(),
           during: { work: ring.lapElsewhere, short: ring.breakRunning(false), long: ring.breakRunning(true) },
+          task: { lap: ring.lapOn('{title}', '{n}', null), estimated: ring.lapOn('{title}', '{n}', '{e}'), done: ring.lapOnDone('{title}', '{n}') },
           actions: { pause: ring.pause, resume: ring.resume, stop: ring.stop, done: ring.breakStop },
           answer: { break: answerBreaks(), next: ring.startNext, rest: ring.breakStop },
           // The service fills in the time left, as the clock reads it.
