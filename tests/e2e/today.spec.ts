@@ -1,6 +1,7 @@
 // Today in real browsers, on the real engine and server: protocol section 12 through the screen.
 import type { Page } from '@playwright/test';
 import { localDay } from '../../client/src/core/stats.ts';
+import { task as taskWords } from '../../client/src/ui/strings.ts';
 import { serverRows, signedIn } from '../sync/harness.ts';
 import type { Device as Node } from '../sync/harness.ts';
 import { accountWith, go, list, midScreen, quickAdd, ready, server, settle, signedInto, signIn, squaresOf, startButton, statusLine, strip, taskRow, titles, username } from './app.ts';
@@ -309,8 +310,15 @@ test('the sheet: every field saves as it is typed, with no Save; Escape and back
   await sheet.getByRole('button', { name: 'Add project' }).click();
   await expect(sheet.getByRole('button', { name: 'Thesis' })).toHaveAttribute('aria-pressed', 'true');
 
+  // "On chosen days" picks today's weekday by itself, as the app counts the day: read from the
+  // sheet, not this process's clock, which may be past midnight when the app is not. The day tapped
+  // is the next one: today's own would be taken off again (the test failed on Tuesdays).
   await sheet.getByRole('button', { name: 'On chosen days' }).click();
-  await sheet.getByRole('button', { name: 'Tue', exact: true }).click();
+  const pressed = await Promise.all(taskWords.weekdays.map((name) => sheet.getByRole('button', { name, exact: true }).getAttribute('aria-pressed')));
+  expect(pressed.filter((p) => p === 'true')).toHaveLength(1);
+  const today = taskWords.weekdays[pressed.indexOf('true')]!;
+  const day = taskWords.weekdays[(pressed.indexOf('true') + 1) % 7]!;
+  await sheet.getByRole('button', { name: day, exact: true }).click();
   // The free words for when are gone: a clock time says it.
   await expect(sheet.getByLabel('When in the day')).toHaveCount(0);
 
@@ -329,7 +337,7 @@ test('the sheet: every field saves as it is typed, with no Save; Escape and back
     await expect(dialog.getByLabel('Title')).toHaveValue('thesis draft, part one');
     await expect(dialog.getByRole('group', { name: 'Estimate' }).last()).toContainText('8 laps');
     await expect(dialog.getByRole('button', { name: 'Thesis' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(dialog.getByRole('button', { name: 'Tue', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    for (const name of [today, day]) await expect(dialog.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
     // Ticked on Today, the sheet says so in its words' name.
     await expect(dialog.getByRole('button', { name: 'Change: outline, ticked', exact: true })).toBeVisible();
   };
