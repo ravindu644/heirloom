@@ -1003,6 +1003,27 @@ describe('undo', () => {
 });
 
 describe('replaced by another device\'s run', () => {
+  it('a run taken over by a cell stamped as this device is not closed again: a break skipped 20 s in by a notification tap the server applied, heard when the page wakes 3 minutes later, leaves no row', async () => {
+    const w = world();
+    const d = await w.device('a');
+    d.focus.start();
+    w.time.advance(LAP);
+    d.focus.start();
+    const rest = d.focus.state.value;
+    assert.equal(rest.phase, 'short');
+    w.time.advance(20000);
+    // The server's tap: the break closed as a stop under a minute (no row), a lap begun, stamped as us.
+    const tapped = T0 + LAP + 20000;
+    const lap = { phase: 'work', run: 'run-tap', task: null, started: tapped, paused_at: null, paused_ms: 0, planned_ms: LAP, set_index: 1 };
+    // Woken before the break's own bell, so only the old rule could have written its row: a stop at 3 min 20 s.
+    w.time.advance(3 * MIN);
+    d.receive([{ stamp: eventStamp(tapped, d.engine.device), dataset: 'timer', row: 'current', field: 'state', value: lap }]);
+    await d.engine.saved();
+    assert.equal(d.focus.state.value.run, 'run-tap');
+    assert.equal(d.session(rest.run!), undefined);
+    assert.deepEqual([d.sessions().length, d.session('run-1')?.outcome], [1, 'rang']);
+  });
+
   // Both offline, each starts its own run. b's is the later, so it takes the timer.
   async function twoRuns(w: ReturnType<typeof world>, log?: Write[]) {
     const a = await w.device('a', { log });

@@ -5,6 +5,7 @@
 
 import { batch, computed, effect, signal, untracked } from '@preact/signals-core';
 import type { ReadonlySignal } from '@preact/signals-core';
+import { pieces } from '../core/pieces.ts';
 import { mondayOf } from '../core/progress.ts';
 import { midnight } from '../core/stats.ts';
 import { weekday } from '../core/streak.ts';
@@ -33,12 +34,19 @@ export interface MemberView {
   today_ms: number;
   today_laps: number;
   week_ms: number;
-  /** Their laps of today that have ended, `[started, ended]` in server ms, oldest first: for their lane. Empty from an older server and for someone away. */
+  /** Their laps of today that have ended, cut into the pieces between their pauses, `[from, to]` in server ms, oldest first: for their lane. Empty from an older server and for someone away. */
   laps: [number, number][];
   /** Their week against their last, for their report: as `RoomView.week`, today being their `week_ms` (yours with your lap in progress). Null for someone away and from an older server. */
   week: MemberWeek | null;
   /** When the lap they are on began, in server ms, so the lane fills it from there to now; null with none. Paused time is not in it. */
   runStart: number | null;
+  /**
+   * The lap they are on as it ran, the pieces between its pauses, `[from, to]` in server ms,
+   * oldest first. The last `to` is null while it counts (draw it to now), or where its pause
+   * began while it stands paused. Empty when `runStart` is null. From a server that does not
+   * send pieces, one piece from `runStart`.
+   */
+  runPieces: [number, number | null][];
   /** Their latest lap that rang today, who cheered it, and whether you have. */
   last: {
     run: string;
@@ -221,6 +229,7 @@ const PHASES = ['idle', 'work', 'short', 'long'] as const;
 const keyOf = (cheer: Cheer) => `${cheer.room}/${cheer.to}/${cheer.run}`;
 const text = (v: unknown, or = '') => (typeof v === 'string' ? v : or);
 const amount = (v: unknown) => (typeof v === 'number' && v >= 0 ? v : 0);
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const seven = (v: unknown): number[] | null => (Array.isArray(v) && v.length === 7 ? v.map(amount) : null);
 const MARKS = ['kept', 'rest', 'miss', 'open', 'none'] as const;
 // On a lap first, then on a break, then the rest.
@@ -352,16 +361,21 @@ export function createRooms(engine: Engine, env: RoomsEnv): Rooms & { close(): v
   // holds is its tail, so the part of it after today's (or this week's) midnight is today's.
   // Your lane: your own laps that touch today, one from before midnight included, the open lap
   // in place of a row it has outgrown, and one past its bell with no row yet is a lap that ended.
-  function yours(now: number): { today: number; week: number; laps: [number, number][]; runStart: number | null } {
+  function yours(now: number): { today: number; week: number; laps: [number, number][]; runStart: number | null; runPieces: [number, number | null][] } {
     const lap = counts.open(now);
     const today = counts.today(now);
     const rows = (counts.byDay.value.get(today) ?? []).filter((row) => row.kind === 'work' && row.outcome !== 'void' && row.id !== lap?.id);
     const ended = lap?.outcome === 'rang' && counts.today(lap.ended) === today ? [lap] : [];
-    const laps = [...rows, ...ended].sort((a, b) => a.started - b.started).map((row): [number, number] => [row.started, row.ended]);
-    if (!lap) return { today: 0, week: 0, laps, runStart: null };
+    const laps = [...rows, ...ended].sort((a, b) => a.started - b.started).flatMap((row) => pieces(row.started, row.ended, row.pauses));
+    if (!lap) return { today: 0, week: 0, laps, runStart: null, runPieces: [] };
     const ran = counts.unwritten(now);
     const after = (day: string) => Math.min(ran, Math.max(0, lap.ended - midnight(day, offset())));
-    return { today: after(today), week: after(mondayOf(today)), laps, runStart: lap.outcome === 'rang' ? null : lap.started };
+    // Cut to an open end, as the server does: a pause that ended this very ms still has the
+    // piece after it, and the piece before it is never drawn on through the pause. That last
+    // piece runs to now (null) while it counts, and ends where the pause began while paused.
+    const runPieces: [number, number | null][] = lap.outcome === 'rang' ? [] : pieces(lap.started, Infinity, lap.pauses);
+    if (runPieces.length) runPieces.at(-1)![1] = engine.timer.value.paused_at;
+    return { today: after(today), week: after(mondayOf(today)), laps, runStart: lap.outcome === 'rang' ? null : lap.started, runPieces };
   }
 
   // The room's week day by day, this week to today and last week whole, from the server's rows
@@ -384,15 +398,23 @@ export function createRooms(engine: Engine, env: RoomsEnv): Rooms & { close(): v
 
   // A friend's lap in progress: how far the server said it had run at `server_time`, and on since
   // then while it is not paused, up to its bell. Nothing when the message has no `run` (an older server).
-  function running(member: Record<string, unknown>, said: unknown, ends: number | null, now: number): { today: number; week: number; moving: boolean; laps: [number, number][]; runStart: number | null } {
-    const run = member.run as { ms?: unknown; today?: unknown; week?: unknown } | null | undefined;
+  function running(member: Record<string, unknown>, said: unknown, ends: number | null, now: number): { today: number; week: number; moving: boolean; laps: [number, number][]; runStart: number | null; runPieces: [number, number | null][] } {
+    const run = member.run as { ms?: unknown; today?: unknown; week?: unknown; pieces?: unknown } | null | undefined;
     const laps = member.away === true || !Array.isArray(member.laps) ? [] : member.laps.filter((lap): lap is [number, number] => Array.isArray(lap) && typeof lap[0] === 'number' && typeof lap[1] === 'number');
-    if (member.away === true || !run || typeof run !== 'object' || typeof run.ms !== 'number' || run.ms < 0) return { today: 0, week: 0, moving: false, laps, runStart: null };
+    if (member.away === true || !run || typeof run !== 'object' || typeof run.ms !== 'number' || run.ms < 0) return { today: 0, week: 0, moving: false, laps, runStart: null, runPieces: [] };
     const moving = member.paused !== true && typeof said === 'number';
     const ran = run.ms + (moving ? Math.max(0, Math.min(now, ends ?? now) - (said as number)) : 0);
     // ponytail: as far back from the message as it had run; a lap paused earlier reads as begun that much later.
     const runStart = typeof said === 'number' ? said - run.ms : null;
-    return { today: run.today === true ? ran : 0, week: run.week === true ? ran : 0, moving: moving && (ends === null || ends > now), laps, runStart };
+    // As the server drew it; a server without pieces gets one block from runStart, as before them.
+    const given = run.pieces;
+    const runPieces: [number, number | null][] =
+      runStart === null
+        ? []
+        : Array.isArray(given) && given.length > 0 && given.every((p, i) => Array.isArray(p) && p.length === 2 && isNum(p[0]) && (isNum(p[1]) || (p[1] === null && i === given.length - 1)))
+          ? (given as [number, number | null][])
+          : [[runStart, moving ? null : (said as number)]];
+    return { today: run.today === true ? ran : 0, week: run.week === true ? ran : 0, moving: moving && (ends === null || ends > now), laps, runStart, runPieces };
   }
 
   // The rooms as shown, and the figures in them that move with a lap in progress: the list is
@@ -441,6 +463,7 @@ export function createRooms(engine: Engine, env: RoomsEnv): Rooms & { close(): v
           week_ms,
           laps: lap.laps,
           runStart: lap.runStart,
+          runPieces: lap.runPieces,
           // Yours too: the server's rows, with your lap in progress counted here as in `week_ms`.
           week: away ? null : weekOf(member, week_ms, now),
           last: run ? { run, ended: amount(last?.ended), cheers, cheered: cheers.includes(you), cheerers: cheers.flatMap((cheerer) => (names.has(cheerer) ? [{ id: cheerer, name: names.get(cheerer)! }] : [])) } : null,

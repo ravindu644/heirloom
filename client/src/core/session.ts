@@ -51,6 +51,8 @@ export function closeRun(state: TimerState, end: End, { now, device, written, ra
       ended,
       planned_ms: state.planned_ms,
       paused_ms: state.paused_ms,
+      // Only the pauses that ended: a lap stopped while paused ended when its pause began.
+      ...(!!state.pauses?.length && { pauses: state.pauses }),
       // A stop after a bell is not a stop: the lap rang, and stays one that did.
       outcome: over || rang ? 'rang' : 'stopped',
       device,

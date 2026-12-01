@@ -286,12 +286,15 @@ export function createFocus(engine: FocusEngine, env: FocusEnv): Focus & { close
       const now = engine.now();
       if (undone && timerStamp() !== undone.stamp) forget();
       // Another device's run has the timer and ours never ended: it ends here, unless a row says
-      // it already did. An idle timer is not this: whoever stopped our run wrote its row.
+      // it already did. An idle timer is not this: whoever stopped our run wrote its row. Nor is
+      // a cell stamped as this device: that was our own act, or a notification tap the server
+      // applied for us while this page slept, and that act closed our run as section 11 says.
+      // Closed again here at a late wake-up, a break skipped in its first minute would become a row.
+      const stamp = timerStamp();
       const ours = own?.state.run;
-      if (own && ours && s.run !== null && s.run !== ours && !current(ours, own.written)) {
+      if (own && ours && s.run !== null && s.run !== ours && stamp && stampDevice(stamp) !== me && !current(ours, own.written)) {
         keep(own.state, 'replaced', now, own.written);
       }
-      const stamp = timerStamp();
       own = stamp && s.phase !== 'idle' && stampDevice(stamp) === me ? { state: s, written: stampMs(stamp) } : null;
 
       cancel();

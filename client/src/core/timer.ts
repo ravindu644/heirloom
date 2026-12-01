@@ -2,6 +2,8 @@
 // The cell is written only when the user acts. Everything on screen comes from view(state, now),
 // so a phone that slept through the bell shows the right thing the moment it wakes.
 
+import { PAUSES_MAX, isPauses } from './pieces.ts';
+import type { Span } from './pieces.ts';
 import { isMoment } from './real.ts';
 
 export type Phase = 'work' | 'short' | 'long';
@@ -16,6 +18,8 @@ export interface TimerState {
   paused_ms: number;
   planned_ms: number;
   set_index: number;
+  /** The pauses that have ended, oldest first, for drawing only. Absent when there are none. */
+  pauses?: Span[];
 }
 
 /** What a fresh account has before any timer cell exists. */
@@ -43,7 +47,11 @@ export function asTimer(v: unknown): TimerState | null {
     count(s.paused_ms) &&
     count(s.planned_ms) &&
     [0, 1, 2, 3].includes(s.set_index as number);
-  return fits ? (v as TimerState) : null;
+  if (!fits) return null;
+  // A malformed `pauses` costs only the drawing: the timer stands without it.
+  if (s.pauses === undefined || isPauses(s.pauses)) return v as TimerState;
+  const { pauses: _, ...rest } = v as TimerState;
+  return rest;
 }
 
 export type TimerAction =
@@ -102,7 +110,13 @@ export function act(state: TimerState, action: TimerAction, now: number): TimerS
     case 'resume':
       return state.paused_at === null
         ? state
-        : { ...state, paused_ms: state.paused_ms + now - state.paused_at, paused_at: null };
+        : {
+            ...state,
+            paused_ms: state.paused_ms + now - state.paused_at,
+            paused_at: null,
+            // Past the cap the pause still counts in paused_ms; it is only not drawn.
+            ...((state.pauses?.length ?? 0) < PAUSES_MAX && { pauses: [...(state.pauses ?? []), [state.paused_at, now] as Span] }),
+          };
     case 'extend': {
       if (state.phase === 'idle') return state;
       const longer = { ...state, planned_ms: state.planned_ms + action.ms };

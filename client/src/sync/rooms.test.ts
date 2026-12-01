@@ -46,10 +46,10 @@ describe('the list', () => {
       id: 'r_1', name: 'Sachi and me', code: 'K7QW3RXM', target_ms: 600 * MIN, week_ms: 660 * MIN, ranked: false, keeper: null, youKeep: true,
       // Sachi is on a lap: she comes first.
       members: [
-        { id: SACHI, name: 'sachi', you: false, picture: null, away: false, phase: 'work', lap: 2, ends_at: T0 + 10 * MIN, paused: false, task: 'Thinking in React', today_ms: 75 * MIN, today_laps: 3, week_ms: 360 * MIN, laps: [], runStart: null, week: null,
+        { id: SACHI, name: 'sachi', you: false, picture: null, away: false, phase: 'work', lap: 2, ends_at: T0 + 10 * MIN, paused: false, task: 'Thinking in React', today_ms: 75 * MIN, today_laps: 3, week_ms: 360 * MIN, laps: [], runStart: null, runPieces: [], week: null,
           // Nimal cheered and is not in this room: counted in `cheers`, and not among the names.
           last: { run: 'run-7f3a', ended: T0 - 5 * MIN, cheers: [NIMAL], cheered: false, cheerers: [] } },
-        { id: ME, name: 'ravi', you: true, picture: null, away: false, phase: 'idle', lap: 1, ends_at: null, paused: false, task: null, today_ms: 50 * MIN, today_laps: 2, week_ms: 300 * MIN, laps: [], runStart: null, week: null, last: null },
+        { id: ME, name: 'ravi', you: true, picture: null, away: false, phase: 'idle', lap: 1, ends_at: null, paused: false, task: null, today_ms: 50 * MIN, today_laps: 2, week_ms: 300 * MIN, laps: [], runStart: null, runPieces: [], week: null, last: null },
       ],
       // An older server: no week by day, no streak, no call, no notes.
       week: null, streak: null, call: null, notes: [], newNotes: 0,
@@ -671,6 +671,45 @@ describe('lanes', () => {
     w.time.advance(15 * MIN);
     // The bell: a lap of today, and nothing running.
     assert.deepEqual([lane(r, ME).laps, lane(r, ME).runStart], [[[T0, T0 + 25 * MIN]], null]);
+  });
+
+  it('your lap paused for an hour of dinner is drawn around the pause, running, paused and once stopped; your minutes are what they were', async () => {
+    const { w, d, r } = await one();
+    say(d, room('r_1', [member(ME, 'ravi')]));
+    d.focus.start();
+    w.time.advance(10 * MIN);
+    assert.deepEqual([lane(r, ME).runStart, lane(r, ME).runPieces], [T0, [[T0, null]]]);
+    d.focus.pause();
+    w.time.advance(60 * MIN);
+    // Standing paused: the lap ends where the pause began.
+    assert.deepEqual(lane(r, ME).runPieces, [[T0, T0 + 10 * MIN]]);
+    d.focus.resume();
+    // Resumed this very ms: the lap before the pause ends at the pause, and an open piece starts here.
+    assert.deepEqual(lane(r, ME).runPieces, [[T0, T0 + 10 * MIN], [T0 + 70 * MIN, null]]);
+    w.time.advance(5 * MIN);
+    assert.deepEqual([lane(r, ME).runStart, lane(r, ME).runPieces, lane(r, ME).today_ms], [T0, [[T0, T0 + 10 * MIN], [T0 + 70 * MIN, null]], 15 * MIN]);
+    d.focus.pause();
+    assert.deepEqual(lane(r, ME).runPieces, [[T0, T0 + 10 * MIN], [T0 + 70 * MIN, T0 + 75 * MIN]]);
+    d.focus.stop();
+    await d.settle();
+    assert.deepEqual([lane(r, ME).laps, lane(r, ME).runStart, lane(r, ME).runPieces], [[[T0, T0 + 10 * MIN], [T0 + 70 * MIN, T0 + 75 * MIN]], null, []]);
+  });
+
+  it('a friend\'s lap in progress as the server cut it; a server without pieces, or with ones that make no sense, gives one block from where it began', async () => {
+    const { d, r } = await one();
+    const sachi = (run: object, over: object = {}) => say(d, room('r_1', [member(ME, 'ravi'), member(SACHI, 'sachi', { phase: 'work', ends_at: T0 + 80 * MIN, run: { today: true, week: true, ...run }, ...over })]));
+    const pieces = [[T0 - 75 * MIN, T0 - 65 * MIN], [T0 - 5 * MIN, null]];
+    sachi({ ms: 15 * MIN, pieces });
+    assert.deepEqual([lane(r, SACHI).runStart, lane(r, SACHI).runPieces, lane(r, SACHI).today_ms], [T0 - 15 * MIN, pieces, 15 * MIN]);
+    sachi({ ms: 15 * MIN });
+    assert.deepEqual(lane(r, SACHI).runPieces, [[T0 - 15 * MIN, null]]);
+    sachi({ ms: 15 * MIN, pieces: [[T0, null], [T0, T0]] });
+    assert.deepEqual(lane(r, SACHI).runPieces, [[T0 - 15 * MIN, null]]);
+    // Paused, the block ends where the server said it stood.
+    sachi({ ms: 15 * MIN }, { paused: true, ends_at: null });
+    assert.deepEqual(lane(r, SACHI).runPieces, [[T0 - 15 * MIN, T0]]);
+    sachi({ ms: 15 * MIN, pieces }, { away: true });
+    assert.deepEqual([lane(r, SACHI).runStart, lane(r, SACHI).runPieces], [null, []]);
   });
 });
 

@@ -550,11 +550,11 @@ describe('a day\'s timeline', () => {
     const { p, project, task, ids } = await morning();
     const view = { id: project, name: 'The C book', color: 'you' };
     assert.deepEqual(sessionsOf(p, '2026-11-23'), [
-      { id: ids.first, kind: 'work', outcome: 'rang', started: at('2026-11-23', 9), ended: at('2026-11-23', 9, 25), ran_ms: LAP, fill: 1, task: { id: task, title: 'pointers' }, project: view, overlap: false, row: 0, day_ms: LAP, split_ms: LAP, off_ms: LAP, began: null, ends: null },
-      { id: ids.rest, kind: 'short', outcome: 'rang', started: at('2026-11-23', 9, 25), ended: at('2026-11-23', 9, 30), ran_ms: 5 * MIN, fill: 0, task: null, project: null, overlap: false, row: 0, day_ms: 0, split_ms: null, off_ms: 0, began: null, ends: null },
-      { id: ids.aside, kind: 'work', outcome: 'void', started: at('2026-11-23', 9, 30), ended: at('2026-11-23', 9, 40), ran_ms: 10 * MIN, fill: 10 / 25, task: null, project: null, overlap: false, row: 0, day_ms: 0, split_ms: null, off_ms: 0, began: null, ends: null },
-      { id: ids.here, kind: 'work', outcome: 'rang', started: at('2026-11-23', 10), ended: at('2026-11-23', 10, 30), ran_ms: LAP, fill: 1, task: null, project: null, overlap: true, row: 0, day_ms: LAP, split_ms: 2 * LAP, off_ms: 15 * MIN, began: null, ends: null },
-      { id: ids.there, kind: 'work', outcome: 'stopped', started: at('2026-11-23', 10, 20), ended: at('2026-11-23', 10, 35), ran_ms: 15 * MIN, fill: 15 / 25, task: null, project: null, overlap: true, row: 1, day_ms: 5 * MIN, split_ms: 55 * MIN, off_ms: 5 * MIN, began: null, ends: null },
+      { id: ids.first, kind: 'work', outcome: 'rang', started: at('2026-11-23', 9), ended: at('2026-11-23', 9, 25), ran_ms: LAP, pieces: [[at('2026-11-23', 9), at('2026-11-23', 9, 25)]], fill: 1, task: { id: task, title: 'pointers' }, project: view, overlap: false, row: 0, day_ms: LAP, split_ms: LAP, off_ms: LAP, began: null, ends: null },
+      { id: ids.rest, kind: 'short', outcome: 'rang', started: at('2026-11-23', 9, 25), ended: at('2026-11-23', 9, 30), ran_ms: 5 * MIN, pieces: [[at('2026-11-23', 9, 25), at('2026-11-23', 9, 30)]], fill: 0, task: null, project: null, overlap: false, row: 0, day_ms: 0, split_ms: null, off_ms: 0, began: null, ends: null },
+      { id: ids.aside, kind: 'work', outcome: 'void', started: at('2026-11-23', 9, 30), ended: at('2026-11-23', 9, 40), ran_ms: 10 * MIN, pieces: [[at('2026-11-23', 9, 30), at('2026-11-23', 9, 40)]], fill: 10 / 25, task: null, project: null, overlap: false, row: 0, day_ms: 0, split_ms: null, off_ms: 0, began: null, ends: null },
+      { id: ids.here, kind: 'work', outcome: 'rang', started: at('2026-11-23', 10), ended: at('2026-11-23', 10, 30), ran_ms: LAP, pieces: [[at('2026-11-23', 10), at('2026-11-23', 10, 30)]], fill: 1, task: null, project: null, overlap: true, row: 0, day_ms: LAP, split_ms: 2 * LAP, off_ms: 15 * MIN, began: null, ends: null },
+      { id: ids.there, kind: 'work', outcome: 'stopped', started: at('2026-11-23', 10, 20), ended: at('2026-11-23', 10, 35), ran_ms: 15 * MIN, pieces: [[at('2026-11-23', 10, 20), at('2026-11-23', 10, 35)]], fill: 15 / 25, task: null, project: null, overlap: true, row: 1, day_ms: 5 * MIN, split_ms: 55 * MIN, off_ms: 5 * MIN, began: null, ends: null },
     ]);
     assert.equal(sessionsOf(p, '2026-11-22').length, 1);
     assert.deepEqual(sessionsOf(p, '2026-11-21'), []);
@@ -663,6 +663,38 @@ describe('a day\'s timeline', () => {
     d.focus.start();
     w.time.advance(10 * MIN);
     assert.deepEqual(sessionsOf(p, '2026-11-24').map((entry) => [entry.kind, entry.fill]), [['work', 1], ['short', 0], ['work', 10 / 25]]);
+  });
+
+  it('a lap paused for an hour of dinner is drawn in pieces around the pause, in progress and as a row; its minutes are what they were', async () => {
+    const { w, d, p } = await one();
+    const t = d.engine.now();
+    d.focus.start();
+    w.time.advance(10 * MIN);
+    d.focus.pause();
+    w.time.advance(60 * MIN);
+    const live = () => sessionsOf(p, '2026-11-24').at(-1)!;
+    // Standing paused, the lap ends where the pause began: one piece, no gap yet.
+    assert.deepEqual([live().live, live().pieces, live().ran_ms], ['paused', [[t, t + 10 * MIN]], 10 * MIN]);
+    d.focus.resume();
+    w.time.advance(5 * MIN);
+    assert.deepEqual([live().live, live().pieces, live().ran_ms], ['running', [[t, t + 10 * MIN], [t + 70 * MIN, t + 75 * MIN]], 15 * MIN]);
+    // Counting is as it was: the pause is taken from the start, 15 minutes either way.
+    assert.equal(p.day('2026-11-24').focus_ms, 15 * MIN);
+    d.focus.stop();
+    await d.settle();
+    const row = sessionsOf(p, '2026-11-24').at(-1)!;
+    assert.deepEqual([row.live, row.started, row.ended, row.pieces, row.ran_ms], [undefined, t, t + 75 * MIN, [[t, t + 10 * MIN], [t + 70 * MIN, t + 75 * MIN]], 15 * MIN]);
+    assert.deepEqual([p.day('2026-11-24').focus_ms, p.week().you_ms], [15 * MIN, 15 * MIN]);
+  });
+
+  it('a row with a malformed pauses is counted all the same and drawn as one piece; one from an older build has none', async () => {
+    const { d, p } = await one();
+    const bad = lap(d, '2026-11-24', 8, 0, { pauses: [[1, 'two']], paused_ms: 5 * MIN, ended: at('2026-11-24', 8, 30) });
+    const old = lap(d, '2026-11-24', 9, 0);
+    const of = (id: string) => sessionsOf(p, '2026-11-24').find((entry) => entry.id === id)!;
+    assert.deepEqual(of(bad).pieces, [[at('2026-11-24', 8), at('2026-11-24', 8, 30)]]);
+    assert.deepEqual(of(old).pieces, [[at('2026-11-24', 9), at('2026-11-24', 9, 25)]]);
+    assert.equal(p.day('2026-11-24').focus_ms, 50 * MIN);
   });
 
   it('the lap in progress in a pair keeps the row its start gives it, though it is drawn last', async () => {

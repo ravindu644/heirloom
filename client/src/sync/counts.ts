@@ -3,6 +3,7 @@
 
 import { computed } from '@preact/signals-core';
 import { stampMs } from '../core/hlc.ts';
+import { isPauses } from '../core/pieces.ts';
 import { isLength, isMoment } from '../core/real.ts';
 import { fill, focusOn, lapDay, localDay, race, touches } from '../core/stats.ts';
 import type { Race, Session } from '../core/stats.ts';
@@ -42,7 +43,14 @@ const isSession = (row: Record<string, unknown>) =>
 export function createCounts(engine: Pick<Engine, 'timer' | 'now' | 'rows' | 'stamp'>, utcOffsetMin: () => number) {
   const state = engine.timer;
   const rows = engine.rows('session');
-  const sessions = computed(() => [...rows.value.values()].filter(isSession) as unknown as Session[]);
+  // A row with a malformed `pauses` is counted all the same and drawn solid: pauses are for drawing only.
+  const sessions = computed(() =>
+    [...rows.value.values()].filter(isSession).map((row) => {
+      if (row.pauses === undefined || isPauses(row.pauses)) return row as unknown as Session;
+      const { pauses: _, ...rest } = row;
+      return rest as unknown as Session;
+    }),
+  );
   const timerStamp = () => engine.stamp('timer', 'current', 'state');
   const today = (ms: number) => localDay(ms, utcOffsetMin());
 
@@ -112,7 +120,7 @@ export function createCounts(engine: Pick<Engine, 'timer' | 'now' | 'rows' | 'st
     const ended = s.paused_at ?? Math.min(now, ends_at ?? now);
     const held = rows.value.get(s.run)?.ended;
     if (typeof held === 'number' && held >= ended) return null;
-    return { id: s.run, kind: 'work', task: s.task, started: s.started, ended, planned_ms: s.planned_ms, paused_ms: s.paused_ms, outcome: over ? 'rang' : 'stopped', device: '' };
+    return { id: s.run, kind: 'work', task: s.task, started: s.started, ended, planned_ms: s.planned_ms, paused_ms: s.paused_ms, outcome: over ? 'rang' : 'stopped', device: '', ...(s.pauses && { pauses: s.pauses }) };
   }
 
   /**

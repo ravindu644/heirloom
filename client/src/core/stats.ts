@@ -12,6 +12,8 @@ export interface Session {
   ended: number;
   planned_ms: number;
   paused_ms: number;
+  /** Where it stood still, for drawing only (core/pieces.ts). Counts use `paused_ms`. */
+  pauses?: [number, number][];
   outcome: 'rang' | 'stopped' | 'void';
   device: string;
   note?: string;
