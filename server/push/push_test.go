@@ -349,6 +349,27 @@ func TestNothingIsHeldForAnAccountWithNoSubscription(t *testing.T) {
 	}
 }
 
+// The bell is armed for a lap that is running, whether or not its state would do to act
+// on: a set index past four, or none at all, is still a lap with an end.
+func TestABellIsArmedForAnyRunningLap(t *testing.T) {
+	w := newWorld(t)
+	ravi := w.device(t, 0, "ravi", "a1b2c3d4e5f60718")
+	if err := w.Subscribe(ravi, "a1b2c3d4e5f60718", subscription(t), words); err != nil {
+		t.Fatal(err)
+	}
+	started := jsonInt(w.now.UnixMilli())
+	for name, state := range map[string]string{
+		"set index 5":  `{"phase":"work","run":"r","task":null,"started":` + started + `,"paused_at":null,"paused_ms":0,"planned_ms":1500000,"set_index":5}`,
+		"no set index": `{"phase":"work","run":"r","task":null,"started":` + started + `,"paused_at":null,"paused_ms":0,"planned_ms":1500000}`,
+	} {
+		w.timer(t, ravi, `{"phase":"idle","run":null,"task":null,"started":null,"paused_at":null,"paused_ms":0,"planned_ms":0,"set_index":0}`)
+		w.timer(t, ravi, state)
+		if _, bells := w.held(); bells != 1 {
+			t.Errorf("%s: %d bells armed, want 1", name, bells)
+		}
+	}
+}
+
 func jsonInt(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)

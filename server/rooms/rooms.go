@@ -18,6 +18,7 @@ import (
 
 	"heirloom/server/auth"
 	"heirloom/server/sync"
+	"heirloom/server/timer"
 )
 
 const (
@@ -34,7 +35,7 @@ const (
 	// low five bits pick one evenly.
 	alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	codeLen  = 8
-	// A day's laps a member shows. Sixteen hours of 20 minute laps; past that, the newest.
+	// A day's pieces of laps a member shows, cut at their pauses. Past that, the newest.
 	maxLaps = 48
 	// Wrong codes an account may try in an hour before every join of its is refused until
 	// the hour is up. A code is one of 2^40, so ten an hour finds nothing in a lifetime,
@@ -119,6 +120,9 @@ type Run struct {
 	Ms    int64 `json:"ms"`
 	Today bool  `json:"today"`
 	Week  bool  `json:"week"`
+	// The run drawn as it ran, [from, to] between its pauses, oldest first. The last one's
+	// to is null while it counts, or where the pause began while it stands paused.
+	Pieces [][2]*int64 `json:"pieces"`
 }
 
 type Last struct {
@@ -470,6 +474,15 @@ func (s *Service) SetOffset(account int64, offsetMin int) (changed bool, err err
 	return n == 1, nil
 }
 
+// Offset is the latest offset from UTC a device of the account sent, 0 before any.
+func (s *Service) Offset(account int64) (int, error) {
+	var min int
+	if err := s.db.QueryRow("select utc_offset_min from account where id = ?", account).Scan(&min); err != nil {
+		return 0, fmt.Errorf("read utc offset: %w", err)
+	}
+	return min, nil
+}
+
 // Pushed is told what a push by the account changed, and says whether a room could look
 // different for it. A session cell also clears the account's counted day and week.
 func (s *Service) Pushed(account int64, won []sync.Cell) (matters bool) {
@@ -685,7 +698,7 @@ func (s *Service) fill(m *Member, room, account int64, t totals, midnight, now i
 		// lands there with the row. A lap in progress ends today, so it is today's and this
 		// week's; and the totals hold only rows, so it is never in both.
 		// ponytail: until the row comes, the part before midnight is in neither.
-		m.Run = &Run{max(0, p.from+p.ranMs-max(p.from, startOfDay(now, t.offset))), true, true}
+		m.Run = &Run{max(0, p.from+p.ranMs-max(p.from, startOfDay(now, t.offset))), true, true, p.pieces}
 	}
 	change = midnight
 	if p.endsAt != nil {
@@ -772,7 +785,7 @@ func (s *Service) count(account int64, offsetMin int, now, from int64) (totals, 
 		// A row that is missing a field, or holds a shape this build does not know, is not counted.
 		object, _ := json.Marshal(fields)
 		session := Session{ID: id}
-		if len(fields) != 5 || json.Unmarshal(object, &session) != nil || !session.counts() {
+		if !counted(fields) || json.Unmarshal(object, &session) != nil || !session.counts() {
 			continue
 		}
 		if session.Ended > monday-7*dayMs {
@@ -799,8 +812,9 @@ func (s *Service) count(account int64, offsetMin int, now, from int64) (totals, 
 	t.laps = [][2]int64{}
 	for _, session := range recent {
 		// Every lap that touches today, one begun before its midnight too.
+		// Cut between its pauses, so an hour's pause inside it is not drawn as focus.
 		if session.Ended >= dayStart {
-			t.laps = append(t.laps, [2]int64{session.Started, session.Ended})
+			t.laps = append(t.laps, timer.Pieces(session.Started, session.Ended, timer.ReadPauses(session.Pauses))...)
 		}
 	}
 	slices.SortFunc(t.laps, func(a, b [2]int64) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) })
@@ -813,6 +827,17 @@ func (s *Service) count(account int64, offsetMin int, now, from int64) (totals, 
 	}
 	s.totals[account] = t
 	return t, dayStart + dayMs, nil
+}
+
+// counted says a session row holds the five fields counting needs. Its pauses are not one:
+// an older build's row has none, and is counted the same.
+func counted(fields map[string]json.RawMessage) bool {
+	for _, f := range []string{"kind", "started", "ended", "paused_ms", "outcome"} {
+		if fields[f] == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // 1 to 40 characters, counted as the web app's String.length counts them.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 	"unicode/utf8"
 )
@@ -81,6 +82,25 @@ func stampAt(stamp string) (time.Time, bool) {
 	}
 	return t, true
 }
+
+// MakeStamp writes a stamp: the time, the counter and the device, as section 2 has them.
+// The server stamps in one place only, a tap it applies as the device that asked (section 6).
+func MakeStamp(ms int64, counter int, device string) string {
+	return fmt.Sprintf("%s-%04x-%s", time.UnixMilli(ms).UTC().Format(stampTime), counter, device)
+}
+
+// ReadStamp is a stamp's time in ms and its counter. ok is false for anything not shaped like one.
+func ReadStamp(stamp string) (ms int64, counter int, ok bool) {
+	t, ok := stampAt(stamp)
+	if !ok {
+		return 0, 0, false
+	}
+	c, _ := strconv.ParseUint(stamp[25:29], 16, 16) // four lower hex digits: stampAt checked
+	return t.UnixMilli(), int(c), true
+}
+
+// ValidName is section 1's rule for a dataset, a row or a field.
+func ValidName(s string) bool { return name(s) }
 
 func lowerHex(s string) bool {
 	for _, c := range []byte(s) {
@@ -219,35 +239,55 @@ func (s *Store) Head(account int64) (int64, error) {
 	return headOf(s.db, account)
 }
 
-// readable is everything the server itself ever reads out of a cell, all of it for rooms
-// (protocol.md section 15), beside the five session fields Sessions counts with.
-// Anything else is stored and passed on unopened.
+// readable is everything the server itself ever reads out of a cell: for rooms (protocol.md
+// section 15), beside the session fields Sessions counts and draws with, and for a tap on a
+// phone's notification that the server applies (section 6), which closes a run and starts
+// the next as a device would. Anything else is stored and passed on unopened.
 var readable = map[[2]string]bool{
 	{"timer", "state"}:           true,
 	{"session", "kind"}:          true, // these two say whether a run is a lap that rang,
 	{"session", "outcome"}:       true, // which is what a cheer is for
+	{"session", "ended"}:         true, // whether a row already tells a run up to its bell
+	{"session", "pauses"}:        true,
 	{"settings", "share_task"}:   true,
 	{"settings", "rooms_hidden"}: true,
 	{"task", "title"}:            true,
+	{"task", "done"}:             true, // a tap starts no lap on a task that is done or deleted
+	{"task", "deleted"}:          true,
+	// How long a run that a tap starts is: the task's own, else the account's.
+	{"task", "work_ms"}:      true,
+	{"task", "short_ms"}:     true,
+	{"task", "long_ms"}:      true,
+	{"settings", "work_ms"}:  true,
+	{"settings", "short_ms"}: true,
+	{"settings", "long_ms"}:  true,
 }
 
 // Value reads one field of an account, nil when nobody has written it. It refuses any
 // field not in readable, so a new reader of people's data has to be added there, in sight.
 func (s *Store) Value(account int64, dataset, row, field string) (json.RawMessage, error) {
+	value, _, err := s.Stamped(account, dataset, row, field)
+	return value, err
+}
+
+// Stamped is Value with the cell's stamp, "" when nobody has written it.
+func (s *Store) Stamped(account int64, dataset, row, field string) (json.RawMessage, string, error) {
 	if !readable[[2]string{dataset, field}] {
-		return nil, fmt.Errorf("%s.%s is not a field the server reads", dataset, field)
+		return nil, "", fmt.Errorf("%s.%s is not a field the server reads", dataset, field)
 	}
 	var value []byte
-	err := s.db.QueryRow("select value from cell where account = ? and dataset = ? and row_id = ? and field = ?",
-		account, dataset, row, field).Scan(&value)
+	var stamp string
+	err := s.db.QueryRow("select value, stamp from cell where account = ? and dataset = ? and row_id = ? and field = ?",
+		account, dataset, row, field).Scan(&value, &stamp)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("read %s.%s: %w", dataset, field, err)
+		return nil, "", fmt.Errorf("read %s.%s: %w", dataset, field, err)
 	}
-	return value, nil
+	return value, stamp, nil
 }
 
 // Sessions returns the session rows that started in [from, to), each as its fields. Only
-// the five fields the counting needs are read: not the task, not the note.
+// the five fields the counting needs are read, and where a lap stood still for drawing it:
+// not the task, not the note.
 //
 // "indexed by" is a promise, not a hint: if this could not use the index on started it
 // would fail, instead of quietly walking every session the account ever had.
@@ -255,7 +295,7 @@ func (s *Store) Sessions(account, from, to int64) (map[string]map[string]json.Ra
 	rows, err := s.db.Query(`select f.row_id, f.field, f.value
 		from cell s indexed by cell_session_started
 		join cell f on f.account = s.account and f.dataset = 'session' and f.row_id = s.row_id
-			and f.field in ('kind', 'started', 'ended', 'paused_ms', 'outcome')
+			and f.field in ('kind', 'started', 'ended', 'paused_ms', 'outcome', 'pauses')
 		where s.account = ? and s.dataset = 'session' and s.field = 'started'
 			and cast(s.value as integer) >= ? and cast(s.value as integer) < ?`, account, from, to)
 	if err != nil {

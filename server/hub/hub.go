@@ -6,8 +6,11 @@ package hub
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"maps"
@@ -23,6 +26,7 @@ import (
 	"heirloom/server/auth"
 	"heirloom/server/rooms"
 	"heirloom/server/sync"
+	"heirloom/server/timer"
 )
 
 const (
@@ -269,6 +273,11 @@ func (h *Hub) Close() {
 func (h *Hub) push(account int64, from *conn, batch string, cells []json.RawMessage) (any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.store(account, from, batch, cells)
+}
+
+// store is push with Hub.mu held.
+func (h *Hub) store(account int64, from *conn, batch string, cells []json.RawMessage) (any, error) {
 	pushed, err := h.cells.Push(account, cells)
 	if refused := (*sync.Refused)(nil); errors.As(err, &refused) {
 		nack := &Nack{Batch: batch, Reason: refused.Reason, ServerTime: h.now().UnixMilli()}
@@ -304,6 +313,89 @@ func (h *Hub) push(account int64, from *conn, batch string, cells []json.RawMess
 		from.send(encode(ack))
 	}
 	return ack, nil
+}
+
+// TimerRequest and TimerReply are the body and the answer of POST /api/timer.
+type TimerRequest struct {
+	Token  string  `json:"token"`
+	Device string  `json:"device"`
+	Act    string  `json:"act"`
+	Run    string  `json:"run"`
+	Task   *string `json:"task"` // for "next": the lap's task, or none
+}
+
+// State and Stamp are left out, never null, when there is none to give: no timer cell, or
+// one this build cannot read. Android's org.json reads a null as the string "null", which
+// sorts after every real stamp.
+type TimerReply struct {
+	Error string       `json:"error,omitempty"` // "run" beside a 409
+	State *timer.State `json:"state,omitempty"`
+	Stamp string       `json:"stamp,omitempty"`
+}
+
+// ErrRun answers a tap for a run the timer no longer holds. The reply beside it says what
+// the timer holds now, so the phone redraws from it.
+var ErrRun = &auth.Error{Status: 409, Code: "run"}
+
+// Timer is POST /api/timer: a phone's notification button, applied by the server to the
+// timer it holds (protocol section 6, "A tap the server applies") and pushed as the device
+// that asked, to every socket of the account, its own included. The timer is read and the
+// result stored under mu, so no device's push lands between the two.
+func (h *Hub) Timer(req TimerRequest) (TimerReply, error) {
+	// Only a lap that a tap starts has a task. Any other act's is not looked at, so it is no reason to refuse.
+	if req.Act != "next" {
+		req.Task = nil
+	}
+	if !auth.ValidDevice(req.Device) || !timer.Acts[req.Act] || req.Run == "" || req.Task != nil && !sync.ValidName(*req.Task) {
+		return TimerReply{}, auth.ErrBadRequest
+	}
+	account, _, err := h.auth.Check(req.Token, req.Device)
+	if err != nil {
+		return TimerReply{}, err
+	}
+	offset, err := h.rooms.Offset(account)
+	if err != nil {
+		return TimerReply{}, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	read := func(dataset, row, field string) (json.RawMessage, string, error) {
+		return h.cells.Stamped(account, dataset, row, field)
+	}
+	tapped, err := timer.Tap(read, req.Act, req.Run, req.Task, h.now().UnixMilli(), req.Device, offset, newRun())
+	answer := TimerReply{State: tapped.State, Stamp: tapped.Stamp}
+	if errors.Is(err, timer.ErrRun) {
+		answer.Error = ErrRun.Code
+		return answer, ErrRun
+	} else if err != nil {
+		return TimerReply{}, err
+	}
+	if len(tapped.Cells) == 0 {
+		return answer, nil
+	}
+	cells := make([]json.RawMessage, len(tapped.Cells))
+	for i, c := range tapped.Cells {
+		if cells[i], err = json.Marshal(c); err != nil {
+			return TimerReply{}, fmt.Errorf("tap: %w", err)
+		}
+	}
+	// No socket of the asker's is the sender, so every one of them hears it, as the others do.
+	pushed, err := h.store(account, nil, "tap-"+tapped.Stamp, cells)
+	if err != nil {
+		return TimerReply{}, err
+	}
+	if nack, ok := pushed.(*Nack); ok {
+		// Only a server clock that went back past the timer cell by five minutes gets here.
+		return TimerReply{}, fmt.Errorf("tap refused: %s", nack.Reason)
+	}
+	return answer, nil
+}
+
+// newRun is a run id as a device makes one: 32 random hexadecimal characters.
+func newRun() string {
+	b := make([]byte, 16)
+	rand.Read(b) // never fails, says crypto/rand
+	return hex.EncodeToString(b)
 }
 
 // Sync is POST /api/sync: the socket's exchange in one request. An *auth.Error says the

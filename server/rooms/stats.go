@@ -3,8 +3,11 @@ package rooms
 import (
 	"cmp"
 	"encoding/json"
+	"math"
 	"slices"
 	"time"
+
+	"heirloom/server/timer"
 )
 
 // The counting of contracts/protocol.md section 7, and the timer's view of section 6.
@@ -20,6 +23,8 @@ type Session struct {
 	PausedMs int64  `json:"paused_ms"`
 	Outcome  string `json:"outcome"`
 	Device   string `json:"device"`
+	// Where the lap stood still, for drawing only: never counted, and read leniently.
+	Pauses json.RawMessage `json:"pauses,omitempty"`
 }
 
 // Day is one local day's focus: minutes that ran on two devices at once count once.
@@ -96,37 +101,6 @@ func Stats(sessions []Session, offsetMin int) (days map[string]Day, overlaps [][
 	return days, overlaps
 }
 
-// Timer is the timer cell's state. A field a newer build adds is ignored.
-type Timer struct {
-	Phase     string  `json:"phase"`
-	Run       *string `json:"run"`
-	Task      *string `json:"task"`
-	Started   *int64  `json:"started"`
-	PausedAt  *int64  `json:"paused_at"`
-	PausedMs  int64   `json:"paused_ms"`
-	PlannedMs int64   `json:"planned_ms"`
-	SetIndex  int     `json:"set_index"`
-}
-
-// ReadTimer reads a timer cell. It says no for no cell, an idle timer, and a shape or a
-// phase this build does not know: in all of those nothing is running.
-func ReadTimer(state json.RawMessage) (t Timer, running bool) {
-	if json.Unmarshal(state, &t) != nil || t.Started == nil || (t.Phase != "work" && t.Phase != "short" && t.Phase != "long") {
-		return Timer{SetIndex: clampIndex(t.SetIndex)}, false
-	}
-	t.SetIndex = clampIndex(t.SetIndex)
-	return t, true
-}
-
-// Ends is the moment the run's bell goes, by protocol section 6. A paused run has none:
-// a paused lap never rings.
-func (t Timer) Ends() (at int64, set bool) {
-	if t.Started == nil || t.PausedAt != nil {
-		return 0, false
-	}
-	return *t.Started + t.PausedMs + t.PlannedMs, true
-}
-
 // presence is what a room sees of a timer at one moment.
 type presence struct {
 	phase    string
@@ -136,16 +110,37 @@ type presence struct {
 	task     *string // the id of the task a lap is for, not its title
 	from     int64   // where its counted interval begins: its start, after its pauses
 	ranMs    int64   // how far it had run at now, its pauses left out
+	pieces   [][2]*int64
 }
 
 // watch reads a timer cell at now. Nothing running, or a run whose bell has gone, is
 // idle: nobody is at it right now.
 func watch(state json.RawMessage, now int64) presence {
-	t, running := ReadTimer(state)
-	if !running {
+	t := timer.Read(state)
+	if !t.Running() {
 		return presence{phase: "idle", setIndex: t.SetIndex}
 	}
 	p := presence{phase: t.Phase, setIndex: t.SetIndex, task: t.Task, from: *t.Started + t.PausedMs}
+	// Where it ran between its pauses, the last piece open while it counts: for drawing only.
+	// The cell is a device's and is read leniently, so every piece is kept inside [started,
+	// now]: a pause said to end in the future, or a pause begun before the lap, draws nothing
+	// that has not happened.
+	upTo := int64(math.MaxInt64)
+	if t.PausedAt != nil {
+		upTo = *t.PausedAt
+	}
+	p.pieces = [][2]*int64{}
+	cut := timer.Pieces(*t.Started, upTo, t.Pauses)
+	for i, piece := range cut {
+		from := min(max(piece[0], *t.Started), now)
+		if t.PausedAt == nil && i == len(cut)-1 {
+			p.pieces = append(p.pieces, [2]*int64{&from, nil})
+			continue
+		}
+		if to := min(piece[1], now); to >= from {
+			p.pieces = append(p.pieces, [2]*int64{&from, &to})
+		}
+	}
 	end, set := t.Ends()
 	if !set {
 		// Held where the pause began. Never past the plan: a lap paused after its bell rang.
@@ -159,14 +154,6 @@ func watch(state json.RawMessage, now int64) presence {
 	p.endsAt = &end
 	p.ranMs = max(0, now-*t.Started-t.PausedMs)
 	return p
-}
-
-// A set has four laps. Anything else in the cell is not passed on to a room.
-func clampIndex(i int) int {
-	if i < 0 || i > 3 {
-		return 0
-	}
-	return i
 }
 
 // StreakResult is section 8's answer, the shape streak.json expects.

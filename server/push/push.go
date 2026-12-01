@@ -28,8 +28,8 @@ import (
 	"unicode/utf16"
 
 	"heirloom/server/auth"
-	"heirloom/server/rooms"
 	"heirloom/server/sync"
+	"heirloom/server/timer"
 )
 
 const (
@@ -362,10 +362,9 @@ func (s *Service) set(account int64) {
 		log.Printf("push: %v", err)
 		return
 	}
-	timer, running := rooms.ReadTimer(state)
-	at, set := timer.Ends()
+	at, set := timer.Read(state).Ends()
 	wait := time.UnixMilli(at).Sub(s.now())
-	if !running || !set || wait < -maxLate {
+	if !set || wait < -maxLate {
 		return // nothing running, paused, or a bell too long gone
 	}
 	s.bells[account] = time.AfterFunc(max(wait, 0), func() { s.ring(account) })
@@ -385,15 +384,15 @@ func (s *Service) ring(account int64) {
 		log.Printf("push: %v", err)
 		return
 	}
-	timer, running := rooms.ReadTimer(state)
-	at, set := timer.Ends()
-	if late := s.now().Sub(time.UnixMilli(at)); !running || !set || late < 0 || late > maxLate {
+	rung := timer.Read(state)
+	at, set := rung.Ends()
+	if late := s.now().Sub(time.UnixMilli(at)); !set || late < 0 || late > maxLate {
 		s.set(account) // paused, stopped, extended or replaced since: the bell moves or goes
 		return
 	}
 	run := ""
-	if timer.Run != nil {
-		run = *timer.Run
+	if rung.Run != nil {
+		run = *rung.Run
 	}
 	s.bells[account] = nil
 
@@ -442,7 +441,7 @@ func (s *Service) ring(account int64) {
 		if err != nil || json.Unmarshal([]byte(t.words), &words) != nil || !words.valid() {
 			continue // cannot happen for a row Subscribe wrote
 		}
-		title, body := words.pick(timer.Phase, timer.SetIndex)
+		title, body := words.pick(rung.Phase, rung.SetIndex)
 		// All of the payload. The run, the moment, and two of the device's own sentences:
 		// no task, no title of anything, nothing of anyone else's.
 		payload, _ := json.Marshal(struct {

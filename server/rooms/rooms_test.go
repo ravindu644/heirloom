@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,9 @@ func TestWatchReadsATimerAtAMoment(t *testing.T) {
 		"a state that is idle":         {json.RawMessage(`{"phase":"idle","run":null,"task":null,"started":null,"paused_at":null,"paused_ms":0,"planned_ms":0,"set_index":2}`), started, "idle", 0, false},
 		"a phase from a newer build":   {state("nap", nil, 0), started + 1, "idle", 0, false},
 		"a cell that is not a state":   {json.RawMessage(`"work"`), started, "idle", 0, false},
+		// Watching is lenient where acting is not: a lap is a lap without every field.
+		"a set index past four": {json.RawMessage(`{"phase":"work","run":"r1","started":1795581000000,"paused_at":null,"paused_ms":0,"planned_ms":1500000,"set_index":5}`), started + 1, "work", started + lap, false},
+		"no set index":          {json.RawMessage(`{"phase":"work","run":"r1","started":1795581000000,"paused_at":null,"paused_ms":0,"planned_ms":1500000}`), started + 1, "work", started + lap, false},
 	} {
 		p := watch(c.state, c.now)
 		ends := int64(0)
@@ -126,6 +130,38 @@ func TestWatchReadsATimerAtAMoment(t *testing.T) {
 		}
 	}
 }
+
+// The run's pieces never draw what has not happened: a device's cell may say a pause began
+// before the lap, or ends in the future.
+func TestRunPiecesStayInsideTheLapAndNow(t *testing.T) {
+	const started = 1_795_581_000_000
+	const minute = 60000
+	now := int64(started + 10*minute)
+	v := func(n int64) *int64 { return &n }
+	for name, c := range map[string]struct {
+		pausedAt any
+		pausedMs int64
+		pauses   [][2]int64
+		want     [][2]*int64
+	}{
+		"paused before it began": {started - minute, 0, nil, [][2]*int64{}},
+		"a pause ending in the future": {nil, 10 * minute, [][2]int64{{started + 5*minute, started + 15*minute}},
+			[][2]*int64{{v(started), v(started + 5*minute)}, {v(now), nil}}},
+		"a pause beginning in the future": {nil, 3 * minute, [][2]int64{{started + 12*minute, started + 15*minute}},
+			[][2]*int64{{v(started), v(now)}, {v(now), nil}}},
+		"paused in the future": {started + 12*minute, 0, nil, [][2]*int64{{v(started), v(now)}}},
+		"an ordinary pause": {nil, 2 * minute, [][2]int64{{started + 2*minute, started + 4*minute}},
+			[][2]*int64{{v(started), v(started + 2*minute)}, {v(started + 4*minute), nil}}},
+	} {
+		state, _ := json.Marshal(map[string]any{"phase": "work", "run": "r1", "task": nil, "started": started,
+			"paused_at": c.pausedAt, "paused_ms": c.pausedMs, "planned_ms": 25 * minute, "set_index": 0, "pauses": c.pauses})
+		if got := watch(state, now).pieces; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: pieces %s, want %s", name, js(got), js(c.want))
+		}
+	}
+}
+
+func js(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 // What follows proves the cost. A room message is built for every device on every
 // change, on a phone, so it must not read a member's history: not on a timer push at
@@ -361,11 +397,14 @@ func TestRunIsTheLapInProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	const lapMs = 25 * 60 * 1000
-	timer := func(phase string, started time.Time, pausedAt *time.Time, pausedMs int64) {
+	timer := func(phase string, started time.Time, pausedAt *time.Time, pausedMs int64, pauses ...[2]int64) {
 		state := map[string]any{"phase": phase, "run": "r1", "task": nil, "started": started.UnixMilli(),
 			"paused_at": nil, "paused_ms": pausedMs, "planned_ms": lapMs, "set_index": 0}
 		if pausedAt != nil {
 			state["paused_at"] = pausedAt.UnixMilli()
+		}
+		if pauses != nil {
+			state["pauses"] = pauses
 		}
 		w.push(t, ravi, map[[3]string]any{{"timer", "current", "state"}: state})
 	}
@@ -380,39 +419,51 @@ func TestRunIsTheLapInProgress(t *testing.T) {
 		}
 	}
 	at := func(d time.Duration) *time.Time { m := wednesday.Add(d); return &m }
+	// A piece of the run as drawn; a nil end is open, still counting.
+	piece := func(from time.Time, to *time.Time) [2]*int64 {
+		f := from.UnixMilli()
+		if to == nil {
+			return [2]*int64{&f, nil}
+		}
+		e := to.UnixMilli()
+		return [2]*int64{&f, &e}
+	}
+	ms := func(d time.Duration) int64 { return wednesday.Add(d).UnixMilli() }
 
 	sees("nobody has written a timer", nil)
 
 	timer("work", wednesday.Add(-14*time.Minute), nil, 0)
-	sees("fourteen minutes in", &Run{Ms: 840000, Today: true, Week: true})
+	sees("fourteen minutes in", &Run{840000, true, true, [][2]*int64{piece(*at(-14 * time.Minute), nil)}})
 
 	// Ten minutes run, then a pause. However long it lasts, the lap stands where it stopped.
 	w.now = wednesday.Add(-4 * time.Minute)
 	timer("work", wednesday.Add(-14*time.Minute), at(-4*time.Minute), 0)
 	w.now = wednesday.Add(-time.Minute)
-	sees("three minutes into the pause", &Run{Ms: 600000, Today: true, Week: true})
+	ran := [][2]*int64{piece(*at(-14 * time.Minute), at(-4*time.Minute))}
+	sees("three minutes into the pause", &Run{600000, true, true, ran})
 	w.now = wednesday.Add(4 * time.Minute)
-	sees("five minutes on", &Run{Ms: 600000, Today: true, Week: true})
-	// Resumed after 8 minutes paused, and read 2 minutes later: 12 minutes run.
-	timer("work", wednesday.Add(-14*time.Minute), nil, 8*60000)
+	sees("five minutes on", &Run{600000, true, true, ran})
+	// Resumed after 8 minutes paused, and read 2 minutes later: 12 minutes run, drawn as two
+	// pieces with the pause between them.
+	timer("work", wednesday.Add(-14*time.Minute), nil, 8*60000, [2]int64{ms(-4 * time.Minute), ms(4 * time.Minute)})
 	w.now = wednesday.Add(6 * time.Minute)
-	sees("resumed", &Run{Ms: 720000, Today: true, Week: true})
+	sees("resumed", &Run{720000, true, true, append(ran, piece(*at(4 * time.Minute), nil))})
 
 	// Begun at 23:50 on Tuesday in Colombo, read at 00:10 on Wednesday: it will end today,
 	// and today has its ten minutes since midnight. The ten before are Tuesday's, with the row.
 	tuesday := time.Date(2026, 11, 24, 18, 20, 0, 0, time.UTC)
 	w.now = tuesday.Add(20 * time.Minute)
 	timer("work", tuesday, nil, 0)
-	sees("over midnight", &Run{Ms: 600000, Today: true, Week: true})
+	sees("over midnight", &Run{600000, true, true, [][2]*int64{piece(tuesday, nil)}})
 	// Paused at 23:55 and still paused after midnight: nothing of it ran today yet.
 	pausedAt := tuesday.Add(5 * time.Minute)
 	timer("work", tuesday, &pausedAt, 0)
-	sees("paused over midnight", &Run{Ms: 0, Today: true, Week: true})
+	sees("paused over midnight", &Run{0, true, true, [][2]*int64{piece(tuesday, &pausedAt)}})
 	// Begun at 23:50 on Sunday, read at 00:10 on Monday: Monday's part is this week's.
 	sunday := time.Date(2026, 11, 22, 18, 20, 0, 0, time.UTC)
 	w.now = sunday.Add(20 * time.Minute)
 	timer("work", sunday, nil, 0)
-	sees("over the week's turn", &Run{Ms: 600000, Today: true, Week: true})
+	sees("over the week's turn", &Run{600000, true, true, [][2]*int64{piece(sunday, nil)}})
 
 	w.now = wednesday
 	timer("work", wednesday.Add(-25*time.Minute), nil, 0)
@@ -486,5 +537,51 @@ func TestALapOverMidnight(t *testing.T) {
 	w.push(t, sachi, sachiLap)
 	if got := w.message(t, room, sachi).Streak; got.Marks[13] != "kept" || got.Marks[12] == "kept" {
 		t.Errorf("marks = %v, want today kept by ravi's lap that rang after midnight, and Tuesday not", got.Marks)
+	}
+}
+
+// A lap's row that holds its pauses is drawn as the pieces it ran, and counted as it always
+// was: its paused time from its start. A row whose pauses are not a list is counted the same
+// and drawn solid. Past 48 pieces, the newest.
+func TestLapsAreCutAtTheirPauses(t *testing.T) {
+	w := newWorld(t)
+	w.now = wednesday.Add(15 * time.Hour) // 19:30, so every lap below has ended today
+	ravi := w.account(t, "ravi", 0)
+	_, room, err := w.Create(ravi, "Alone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(m int) int64 { return wednesday.Add(-3*time.Hour + time.Duration(m)*time.Minute).UnixMilli() }
+	fields := map[[3]string]any{}
+	// 00:00 to 01:25, paused 00:10 to 00:40 and 00:50 to 01:20: 25 minutes of a lap.
+	lap(fields, "paused", time.UnixMilli(at(0)))
+	fields[[3]string{"session", "paused", "ended"}] = at(85)
+	fields[[3]string{"session", "paused", "paused_ms"}] = 60 * 60000
+	fields[[3]string{"session", "paused", "pauses"}] = [][2]int64{{at(10), at(40)}, {at(50), at(80)}}
+	lap(fields, "odd", time.UnixMilli(at(100)))
+	fields[[3]string{"session", "odd", "pauses"}] = "not a list"
+	w.push(t, ravi, fields)
+
+	got := w.message(t, room, ravi).Members[0]
+	want := [][2]int64{{at(0), at(10)}, {at(40), at(50)}, {at(80), at(85)}, {at(100), at(125)}}
+	if !reflect.DeepEqual(got.Laps, want) {
+		t.Errorf("laps = %v, want %v", got.Laps, want)
+	}
+	if got.TodayMs != 50*60000 || got.TodayLaps != 2 {
+		t.Errorf("today = %d ms, %d laps; want 50 minutes and 2: counting takes paused time from the start", got.TodayMs, got.TodayLaps)
+	}
+
+	// 30 laps of two pieces each is 60 pieces: the newest 48 are drawn.
+	many := map[[3]string]any{}
+	for n := range 30 {
+		run := fmt.Sprintf("many-%02d", n)
+		lap(many, run, time.UnixMilli(at(130+n*30)))
+		many[[3]string{"session", run, "pauses"}] = [][2]int64{{at(130 + n*30 + 5), at(130 + n*30 + 10)}}
+	}
+	w.push(t, ravi, many)
+	got = w.message(t, room, ravi).Members[0]
+	if len(got.Laps) != maxLaps || got.Laps[len(got.Laps)-1] != [2]int64{at(130 + 29*30 + 10), at(130 + 29*30 + 25)} ||
+		!slices.IsSortedFunc(got.Laps, func(a, b [2]int64) int { return int(a[0] - b[0]) }) {
+		t.Errorf("%d pieces, the last %v; want the newest 48, oldest first", len(got.Laps), got.Laps[len(got.Laps)-1])
 	}
 }

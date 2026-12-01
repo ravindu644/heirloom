@@ -75,6 +75,15 @@ func newAPI(db *sql.DB, now func() time.Time, sqliteVersion string, app http.Han
 	mux.HandleFunc("POST /api/sync", bigBodies(make(chan struct{}, maxBigSyncs), post(maxSyncBody, func(_ context.Context, req hub.SyncRequest) (hub.SyncReply, error) {
 		return h.Sync(req)
 	})))
+	// A phone's notification button, applied here because the app's page may be asleep
+	// (protocol section 6). A 409 says what the timer holds now, beside its code.
+	mux.HandleFunc("POST /api/timer", post(maxAccountBody, func(_ context.Context, req hub.TimerRequest) (hub.TimerReply, error) {
+		res, err := h.Timer(req)
+		if errors.Is(err, hub.ErrRun) {
+			return res, &answered{hub.ErrRun.Status, res}
+		}
+		return res, err
+	}))
 	mux.HandleFunc("POST /api/register", post(maxAccountBody, func(ctx context.Context, c credentials) (auth.Session, error) {
 		return accounts.Register(ctx, c.Invite, c.Username, c.Password, c.Device)
 	}))
@@ -378,9 +387,12 @@ func post[Req, Res any](limit int64, do func(context.Context, Req) (Res, error))
 		}
 		res, err := do(r.Context(), req)
 		var known *auth.Error
+		var full *answered
 		switch {
 		case err == nil:
 			reply(w, http.StatusOK, res)
+		case errors.As(err, &full):
+			reply(w, full.status, full.body)
 		case errors.As(err, &known):
 			reply(w, known.Status, known)
 		default:
@@ -393,6 +405,14 @@ func post[Req, Res any](limit int64, do func(context.Context, Req) (Res, error))
 		}
 	}
 }
+
+// answered is a refusal whose reply says more than its code.
+type answered struct {
+	status int
+	body   any
+}
+
+func (a *answered) Error() string { return http.StatusText(a.status) }
 
 func reply(w http.ResponseWriter, status int, body any) {
 	if e, ok := body.(*auth.Error); ok {
