@@ -37,6 +37,9 @@ export interface Actions {
   stop: string;
   /** In a break, Focus's "Start the next lap now" in the place of Pause: Focus has no Pause in a break. */
   next?: string;
+  /** With `next`, here and on the bell's "Start the next lap": the task Focus would start the lap on,
+   * null for none. The phone sends it with the tap for the server to apply: the server cannot ask Focus. */
+  task?: string | null;
   /** Comes back with a tap, so the app can drop one made on a notification for a run since replaced. */
   run: string | null;
 }
@@ -93,6 +96,10 @@ export interface Words {
   note: { title: string; body: string };
   /** A new call from someone else, its button, and its text once in or when the server could not be reached. */
   call: { title: string; body: string; in: string; out: string; youre: string; unreached: string };
+  /** Under `call.unreached`, when a countdown or bell button's tap reached neither the server nor the page. */
+  unsent: string;
+  /** Alone, when a button's tap went out and was never answered: it may have been done, so nothing is done again. */
+  unsure: string;
   /** The alarm of a call you are in: `body` for your own call, `with` for someone else's. */
   starts: { title: string; body: string; with: string };
   /** The service's own notification. */
@@ -115,6 +122,8 @@ export interface Keep {
   auto: { break: boolean; work: boolean };
   /** The tasks Today lists, by id: what the service needs to name a lap started elsewhere. `laps`: their laps' rows, id to outcome. Left out while not in step: the service keeps what it holds. */
   tasks?: Record<string, { title: string; estimate: number | null; laps: Record<string, string> }>;
+  /** The task Focus would start the next lap on (choice.ts), null for none: a break the service draws carries it as `Actions.task`. */
+  chosen?: string | null;
 }
 
 /** A plan closer than this to now is a phase already ending, such as a tap on finish: no bell. */
@@ -171,7 +180,9 @@ export interface Notifier {
 }
 
 /**
- * The countdown's taps, done for the run their button was drawn for. A tap for a run the page does
+ * The countdown's taps that reach the page: the phone sends a tap to the server first (protocol
+ * section 6, "A tap the server applies"), and hands it here only when the server could not be
+ * reached, or when the tap opened the app. Done for the run their button was drawn for. A tap for a run the page does
  * not hold may be for a lap the phone's service drew while the app was closed, which the page has
  * not caught up to yet: it waits until the page has caught up, and is done then if the run is the
  * timer's, else dropped (a notification left over from an earlier run). Call `look` whenever the

@@ -10,8 +10,8 @@ const MIN = 60000;
 const T0 = Date.UTC(2026, 10, 24, 10);
 const lengths = { short_ms: 5 * MIN, long_ms: 15 * MIN };
 const lapOn = (from: TimerState, task: string | null, now = T0) => act(from, { do: 'start', phase: 'work', run: 'w', task, planned_ms: 25 * MIN }, now);
-const plan = (state: TimerState, now: number, on?: { title: string; laps: number; estimate: number | null }, ahead = 0, today = 1) =>
-  planFor({ state, view: view(state, now), on, today, lengths, ahead });
+const plan = (state: TimerState, now: number, on?: { title: string; laps: number; estimate: number | null }, ahead = 0, today = 1, chosen?: string | null) =>
+  planFor({ state, view: view(state, now), on, today, lengths, ahead, chosen });
 
 test('nothing running plans nothing', () => {
   assert.equal(plan(IDLE, T0), null);
@@ -94,6 +94,16 @@ test('a break: its name, what is next said with its noun, and the way out worded
   // Focus has no Pause in a break: the notification offers what Focus does in its place.
   assert.equal(ring.actions?.next, 'Start the next lap now');
   assert.equal(ring.actions?.pause, undefined, 'a break never pauses');
+  assert.equal(ring.actions?.task, null, 'no task chosen: the next lap is on none');
+});
+
+test("a break's Start the next lap now carries the task Focus would start, for the server to apply", () => {
+  const rest = act(lapOn(IDLE, 'essay'), { do: 'start', phase: 'short', run: 'b', task: null, planned_ms: 5 * MIN }, T0 + 25 * MIN);
+  const ring = plan(rest, T0 + 26 * MIN, undefined, 0, 1, 'maths');
+  assert.equal(ring?.actions?.task, 'maths');
+  const lap = plan(lapOn(IDLE, 'essay'), T0 + MIN, undefined, 0, 1, 'maths');
+  assert.ok(lap && !isPaused(lap));
+  assert.equal(lap.actions?.task, undefined, 'a lap starts nothing');
 });
 
 test('a lap whose bell has gone and is not yet answered still has its plan, for the moment the alarm is due', () => {

@@ -95,7 +95,7 @@ function rig({ display = 'granted' as Grant, exact = 'granted' as Grant, answer 
       tap = heard;
     },
   };
-  // What ActionActivity hands the page when a button is tapped.
+  // What the phone hands the page when the server did not apply a button's tap.
   let tap: (data: { act: string; run?: string | null }) => void = () => {};
   const notifier = createCapacitorNotifier({
     alarms,
@@ -366,6 +366,8 @@ describe('keeping step while closed', () => {
     note: { title: '{room}', body: '{name}: {text}' },
     call: { title: '{name} calls a lap at {time}', body: '{room}', in: "I'm in", out: "I'm out", youre: "You're in. It starts at {time}.", unreached: 'Could not reach your server.' },
     starts: { title: 'The lap together starts', body: '{room}', with: '{room}, with {name}' },
+    unsent: 'Tap to open heirloom and do it there.',
+    unsure: 'Could not confirm that tap. Open heirloom to check.',
     keeping: 'heirloom is keeping in step',
     channels: { keep: 'Keeping in step', rooms: 'Rooms', bell: 'Bell' },
   };

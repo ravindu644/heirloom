@@ -48,6 +48,8 @@ final class Shade {
     static final int NOTE = 7403;
     static final int CALLED = 7404;
     static final int KEEP = 7405;
+    /** A button's tap that neither the server nor the page took, or that was never confirmed: tap to open the app. */
+    static final int UNSENT = 7406;
     static final String OPEN = "io.github.ravindu644.heirloom.OPEN";
     /** Which bell's notification an answer came from, so it leaves the shade. */
     static final String BELL_ID = "io.github.ravindu644.heirloom.BELL_ID";
@@ -103,6 +105,17 @@ final class Shade {
         return new View(Math.max(0, planned - ran), ends, paused, ends >= 0 && now >= ends);
     }
 
+    /**
+     * What the notification's live countdown counts to, for a phase that ends at `end`. Android's
+     * Chronometer shows round((base - now - 499) / 1000), which is the seconds left rounded down,
+     * while heirloom rounds them up everywhere (clock() below, Focus): a pause then read one second
+     * more than the countdown had shown. With 998 ms added it shows floor((left + 999) / 1000), the
+     * same as clock(), and 00:00 at the end itself. AOSP core/java/android/widget/Chronometer.java.
+     */
+    static long countingTo(long end) {
+        return end + 998;
+    }
+
     /** The timer's face, as strings.ts `clock` says it: "18:42", from 100 minutes "5:59:59". Rounded up. */
     static String clock(long ms) {
         long s = (ms + 999) / 1000;
@@ -133,6 +146,11 @@ final class Shade {
 
     /** `tasks`: the page's tasks by id, { title, estimate, laps: { row id: outcome } }, as learn() keeps them. */
     static JSONObject ringFor(JSONObject s, JSONObject w, long now, long offset, JSONObject auto, JSONObject tasks) throws JSONException {
+        return ringFor(s, w, now, offset, auto, tasks, null);
+    }
+
+    /** `chosen`: the task Focus would start the next lap on (Keep.chosen), for a break's "Start the next lap now". */
+    static JSONObject ringFor(JSONObject s, JSONObject w, long now, long offset, JSONObject auto, JSONObject tasks, String chosen) throws JSONException {
         if (s == null || w == null) return null;
         String phase = s.optString("phase", "idle");
         if ("idle".equals(phase)) return null;
@@ -163,7 +181,7 @@ final class Shade {
             .put("run", s.opt("run") == null ? JSONObject.NULL : s.opt("run"));
         // A break has no Pause, as Focus has none: "Start the next lap now" stands in its place.
         if (work) actions.put("pause", a.optString("pause"));
-        else if (!a.optString("next").isEmpty()) actions.put("next", a.optString("next"));
+        else if (!a.optString("next").isEmpty()) actions.put("next", a.optString("next")).put("task", orNull(chosen));
         if (v.paused) {
             return new JSONObject().put("paused", true).put("during", during).put("left", fill(w.optString("left"), "t", clock(v.left))).put("actions", actions);
         }
@@ -226,7 +244,8 @@ final class Shade {
             && given.optString("title").equals(ring.optString("title"))
             && given.optString("body").equals(ring.optString("body"))
             && String.valueOf(ring.optJSONArray("answers")).equals(String.valueOf(given.optJSONArray("answers")))
-            && String.valueOf(run == JSONObject.NULL ? null : run).equals(String.valueOf(given.isNull("run") ? null : given.opt("run")));
+            && String.valueOf(run == JSONObject.NULL ? null : run).equals(String.valueOf(given.isNull("run") ? null : given.opt("run")))
+            && String.valueOf(actions == null || actions.isNull("task") ? null : actions.opt("task")).equals(String.valueOf(given.isNull("task") ? null : given.opt("task")));
     }
 
     /**
@@ -342,11 +361,11 @@ final class Shade {
         return rings;
     }
 
-    /** A timer cell the service heard: worded from the templates, at the service's own server offset. */
+    /** A timer cell the service heard, or a tap's reply (Receiver): worded from the templates, at the service's own server offset. */
     static synchronized void heard(Context c, String stamp, JSONObject state) {
         JSONObject h = held(c);
         try {
-            offer(c, stamp, state, ringFor(state, h.optJSONObject("words"), System.currentTimeMillis(), h.optLong("offset"), h.optJSONObject("auto"), h.optJSONObject("tasks")), false);
+            offer(c, stamp, state, ringFor(state, h.optJSONObject("words"), System.currentTimeMillis(), h.optLong("offset"), h.optJSONObject("auto"), h.optJSONObject("tasks"), h.isNull("chosen") ? null : h.optString("chosen")), false);
         } catch (JSONException ignored) {
             // Templates missing a part: nothing is drawn from them.
         }
@@ -368,6 +387,8 @@ final class Shade {
             if ("bell".equals(key)) Bell.hush(c);
             h.put(key, JSONObject.NULL);
         }
+        // A tap that could not be done is stale once a plan comes: the timer has moved, or the app is up.
+        NotificationManagerCompat.from(c).cancel(UNSENT);
         JSONObject given = h.optJSONObject("bell");
         boolean paused = ring != null && ring.optBoolean("paused");
         JSONObject rings = ring == null || paused || !can || ring.optLong("at") - now < MOMENT_MS ? null : ring;
@@ -386,7 +407,8 @@ final class Shade {
             if (given != null && given.optLong("at") - now < MOMENT_MS && d[1] == other(given.optInt("id", BELL))) h.put("rung", given);
             JSONObject actions = rings.optJSONObject("actions");
             JSONObject b = new JSONObject().put("id", d[1]).put("at", rings.optLong("at")).put("title", rings.optString("title")).put("body", rings.optString("body"))
-                .put("answers", orNull(rings.optJSONArray("answers"))).put("run", actions == null ? JSONObject.NULL : actions.opt("run"));
+                .put("answers", orNull(rings.optJSONArray("answers"))).put("run", actions == null ? JSONObject.NULL : actions.opt("run"))
+                .put("task", actions == null ? JSONObject.NULL : orNull(actions.opt("task")));
             set = exact(c, alarm(c, Receiver.BELL, d[1], b), b.optLong("at"));
             if (set) h.put("bell", b);
         }
@@ -438,7 +460,7 @@ final class Shade {
         }
         if (k != null) {
             try {
-                for (String key : new String[] { "server", "account", "token", "device", "on", "words", "ringing", "auto" }) h.put(key, k.opt(key));
+                for (String key : new String[] { "server", "account", "token", "device", "on", "words", "ringing", "auto", "chosen" }) h.put(key, k.opt(key));
                 // Left out while the page is not in step: what the service has heard since stands.
                 if (k.has("tasks")) h.put("tasks", k.opt("tasks"));
                 // The page's cursor only starts a fresh one: after that the service reads on from its own.
@@ -500,6 +522,114 @@ final class Shade {
             // put never throws for these values.
         }
         return l;
+    }
+
+    /**
+     * A button's tap for the server to apply (protocol section 6, `/api/timer`), from link(): token,
+     * device, act, run, and the task with `next` only. Null with no server or token, or no run (the
+     * server would refuse it): the tap goes to the page as before.
+     */
+    static JSONObject tap(JSONObject link, String act, String run, String task) {
+        if (link.optString("server").isEmpty() || link.optString("token").isEmpty() || act == null || run == null) return null;
+        try {
+            JSONObject t = new JSONObject().put("token", link.optString("token")).put("device", link.optString("device")).put("act", act).put("run", run);
+            return "next".equals(act) ? t.put("task", orNull(task)) : t;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /**
+     * What a tap's reply is drawn from: `{state, stamp}`, on 200 or on a stale button's 409, which
+     * carries the timer as it stands. Null for anything else, and the tap goes to the page.
+     */
+    static JSONObject drawFrom(int status, String body) {
+        if ((status != 200 && status != 409) || body == null) return null;
+        try {
+            JSONObject r = new JSONObject(body);
+            // Android's optString says "null" for a null stamp, which sorts after every real one and
+            // would hold the drawer on this reply for good.
+            Object stamp = r.opt("stamp");
+            return r.optJSONObject("state") == null || !(stamp instanceof String) || ((String) stamp).isEmpty() ? null : r;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether a tap that was not drawn goes to the page instead. The server writes only on a 200, so
+     * any other answer applied nothing: a 409 without the timer, a 4xx (a server from before
+     * `/api/timer` says 404), a 5xx. With no answer, only when nothing of the request went out. One
+     * that went out unanswered (a timeout, a connection dropped after sending), or a 200 that could
+     * not be read, may well have been applied: the page doing it again could start a second lap over
+     * the server's, so it is left.
+     */
+    static boolean toPage(Integer status, boolean wrote, boolean drawn) {
+        if (drawn) return false;
+        return status == null ? !wrote : status != 200;
+    }
+
+    /** Whether a tap goes out once more: it went out and no answer came, so the server may never have had it. */
+    static boolean again(Integer status, boolean wrote) {
+        return status == null && wrote;
+    }
+
+    static final int LEFT = 0;
+    static final int DRAWN = 1;
+    static final int HANDED = 2;
+    static final int UNDONE = 3;
+    static final int UNSURE = 4;
+
+    /**
+     * What becomes of a button's tap: DRAWN from the server's reply, the bell out of the shade;
+     * HANDED to the page, which does it (the bell out too); UNDONE, the server did not apply it
+     * (Shade.toPage) and no page took it, so a notice offers to open the app and do it there;
+     * UNSURE, sent twice and never answered, so a notice says to look, without the act, which may
+     * have been applied; or LEFT, a 200 whose body could not be read: applied, and shown once the
+     * service or the page hears it. UNDONE and UNSURE leave the bell for another tap.
+     */
+    static int settle(Integer status, boolean wrote, boolean drawn, boolean delivered) {
+        if (drawn) return DRAWN;
+        if (toPage(status, wrote, false)) return delivered ? HANDED : UNDONE;
+        return status == null ? UNSURE : LEFT;
+    }
+
+    /** An UNDONE notice says "Could not reach your server." only when there was one to ask and nothing answered; a refusal, or no server, is titled with the app's name. */
+    static boolean unreached(boolean tried, Integer status) {
+        return tried && status == null;
+    }
+
+    /**
+     * A button's tap, once the server has answered or not (Receiver, on the main thread). No activity
+     * starts from here: Android does not let a notification's broadcast open one.
+     */
+    static void tapped(Context c, JSONObject reply, Integer status, boolean wrote, boolean tried, String act, String run, int bell) {
+        // Delivered only where the server did not apply it: never done twice.
+        boolean delivered = toPage(status, wrote, reply != null) && CountdownPlugin.deliver(act, run);
+        int what = settle(status, wrote, reply != null, delivered);
+        if (what == DRAWN) heard(c, reply.optString("stamp"), reply.optJSONObject("state"));
+        if ((what == DRAWN || what == HANDED) && bell != 0) NotificationManagerCompat.from(c).cancel(bell);
+        if (what == UNDONE) {
+            // Its tap opens the app with the act, which MainActivity hands the page as it starts
+            // (CountdownPlugin.carry), as a button did before the server took them.
+            Intent open = new Intent(c, MainActivity.class).putExtra(CountdownPlugin.ACT, act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            if (run != null) open.putExtra(CountdownPlugin.RUN, run);
+            notice(c, unreached(tried, status) ? "unreached" : null, "unsent", open);
+        }
+        // Opens the app plainly: the page may be behind, and must not do a tap that may have landed.
+        if (what == UNSURE) notice(c, null, "unsure", null);
+    }
+
+    // A tap's notice, worded from the page's words (`call.<title>`, or the app's name; `<body>`). On
+    // the countdown channel, which the timer needs anyway, and silent: it answers a tap just made.
+    private static synchronized void notice(Context c, String title, String body, Intent open) {
+        JSONObject w = held(c).optJSONObject("words");
+        JSONObject cw = w == null ? null : w.optJSONObject("call");
+        String said = title == null || cw == null ? "" : cw.optString(title);
+        NotificationCompat.Builder n = builder(c, "countdown", said.isEmpty() ? c.getString(R.string.app_name) : said, w == null ? "" : w.optString(body), open, UNSENT)
+            .setSilent(true)
+            .setOnlyAlertOnce(true);
+        show(c, null, UNSENT, n);
     }
 
     static synchronized String words(Context c, String key) {
@@ -770,7 +900,7 @@ final class Shade {
             JSONArray answers = new JSONArray(i.getStringExtra("answers") == null ? "[]" : i.getStringExtra("answers"));
             for (int k = 0; k < answers.length(); k++) {
                 JSONObject a = answers.getJSONObject(k);
-                n.addAction(button(c, a.optString("act"), a.optString("label"), run, id));
+                n.addAction(button(c, a.optString("act"), a.optString("label"), run, id, i.getStringExtra("task")));
             }
         } catch (JSONException ignored) {
             // No answers: the bell still rings.
@@ -781,16 +911,19 @@ final class Shade {
         save(c);
     }
 
-    // A button that carries an act to the page through ActionActivity, as the countdown's do.
-    static NotificationCompat.Action button(Context c, String act, String label, String run, int bell) {
-        Intent intent = new Intent(c, ActionActivity.class).putExtra(CountdownPlugin.ACT, act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    // A countdown or bell button: a broadcast to Receiver, which asks the server and draws its answer
+    // without bringing anything to the front (Shade.tapped). `next` carries the task the lap starts
+    // on: the server cannot ask Focus.
+    static NotificationCompat.Action button(Context c, String act, String label, String run, int bell, String task) {
+        Intent intent = new Intent(c, Receiver.class).setAction(Receiver.ACT).putExtra(CountdownPlugin.ACT, act);
         if (run != null) intent.putExtra(CountdownPlugin.RUN, run);
+        if (task != null && "next".equals(act)) intent.putExtra(CountdownPlugin.TASK, task);
         if (bell != 0) intent.putExtra(BELL_ID, bell);
         // One request code per act and notification, with FLAG_UPDATE_CURRENT: an older countdown's
         // button carries the newest run, which is right with one countdown; the page drops a run not
         // its own. The bell's two ids each have their own, so an answer clears its own bell.
         int code = COUNTDOWN + 10 + 10 * bell + java.util.Arrays.asList("pause", "resume", "stop", "break", "next", "rest").indexOf(act);
-        PendingIntent pending = PendingIntent.getActivity(c, code, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent pending = PendingIntent.getBroadcast(c, code, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new NotificationCompat.Action.Builder(0, label, pending).build();
     }
 
@@ -1049,7 +1182,7 @@ final class Shade {
     }
 
     // The countdown: running, a live countdown Android draws itself to `at` and takes away at the
-    // end; paused, the time left standing still. Its buttons carry a tap to the page (ActionActivity).
+    // end; paused, the time left standing still. Its buttons carry a tap to the server (button()).
     private static void countdown(Context c, JSONObject ring, boolean running) {
         long end = ring.optLong("at");
         Intent open = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
@@ -1066,17 +1199,18 @@ final class Shade {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(tap);
         if (running) {
-            builder.setWhen(end).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true).setTimeoutAfter(Math.max(1, end - System.currentTimeMillis()));
+            builder.setWhen(countingTo(end)).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true).setTimeoutAfter(Math.max(1, end - System.currentTimeMillis()));
         } else {
             builder.setContentText(ring.optString("left")).setShowWhen(false);
         }
         JSONObject actions = ring.optJSONObject("actions");
         if (actions != null) {
             String run = actions.isNull("run") ? null : actions.optString("run");
+            String task = actions.isNull("task") ? null : actions.optString("task");
             // A break never pauses (core/timer.ts) and its plan carries no Pause: with no word for
             // "Start the next lap now" yet (words kept from before an update) it has Done for now alone.
             String first = !running ? "resume" : actions.has("next") ? "next" : actions.has("pause") ? "pause" : null;
-            for (String act : new String[] { first, "stop" }) if (act != null) builder.addAction(button(c, act, actions.optString(act), run, 0));
+            for (String act : new String[] { first, "stop" }) if (act != null) builder.addAction(button(c, act, actions.optString(act), run, 0, task));
         }
         NotificationManagerCompat nm = NotificationManagerCompat.from(c);
         try {
@@ -1106,6 +1240,7 @@ final class Shade {
         if (words != null) i.putExtra("title", words.optString("title")).putExtra("body", words.optString("body"));
         if (words != null && words.optJSONArray("answers") != null) i.putExtra("answers", words.optJSONArray("answers").toString());
         if (words != null && !words.isNull("run")) i.putExtra("run", words.optString("run"));
+        if (words != null && !words.isNull("task")) i.putExtra("task", words.optString("task"));
         if (words != null && words.optLong("at") > 0) i.putExtra("at", words.optLong("at"));
         return PendingIntent.getBroadcast(c, id, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }

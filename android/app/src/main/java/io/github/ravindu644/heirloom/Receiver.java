@@ -3,6 +3,8 @@ package io.github.ravindu644.heirloom;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 
 /** The bell's and a called lap's exact alarms, and boot and update: alarms do not survive a reboot. */
 public class Receiver extends BroadcastReceiver {
@@ -12,6 +14,8 @@ public class Receiver extends BroadcastReceiver {
     static final String HUSH = "io.github.ravindu644.heirloom.HUSH";
     /** "I'm in" or "I'm out" on a new call's notification. */
     static final String IN = "io.github.ravindu644.heirloom.IN";
+    /** A countdown or bell button (Shade.button). */
+    static final String ACT = "io.github.ravindu644.heirloom.TAP";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -26,6 +30,24 @@ public class Receiver extends BroadcastReceiver {
                 Shade.answered(context, intent, status);
                 hold.finish();
             });
+        }
+        else if (ACT.equals(action)) {
+            // The sound stops at once: they acted. The rest waits for the server, held so the process
+            // keeps its network and is not frozen: the request ends before the hold does.
+            Bell.hush(context);
+            PendingResult hold = goAsync();
+            Context app = context.getApplicationContext();
+            String act = intent.getStringExtra(CountdownPlugin.ACT), run = intent.getStringExtra(CountdownPlugin.RUN);
+            int bell = intent.getIntExtra(Shade.BELL_ID, 0);
+            KeepService.act(app, act, run, intent.getStringExtra(CountdownPlugin.TASK), (reply, status, wrote, tried) ->
+                // The page's listeners want the main thread.
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    try {
+                        Shade.tapped(app, reply, status, wrote, tried, act, run, bell);
+                    } finally {
+                        hold.finish();
+                    }
+                }));
         }
         else if (CALL.equals(action)) Shade.called(context, intent);
         else if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {

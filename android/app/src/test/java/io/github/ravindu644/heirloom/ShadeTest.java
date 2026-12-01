@@ -214,6 +214,17 @@ public class ShadeTest {
     }
 
     @Test
+    public void theLiveCountdownSaysWhatAPauseThenSays() throws Exception {
+        long end = T0 + 25 * MIN;
+        // Android's Chronometer, counting down: AOSP Chronometer.updateText.
+        for (long left = 0; left <= 25 * MIN; left += 7) {
+            long now = end - left;
+            long shown = Math.round((Shade.countingTo(end) - now - 499) / 1000f);
+            assertEquals("left " + left + " ms", Shade.clock(left), String.format(java.util.Locale.ROOT, "%02d:%02d", shown / 60, shown % 60));
+        }
+    }
+
+    @Test
     public void aTimerHeardByTheServiceIsWordedFromTheTemplates() throws Exception {
         long offset = 1500; // the server is 1.5 s ahead of this phone
         JSONObject r = Shade.ringFor(lap(T0, 3), WORDS, T0 + MIN, offset);
@@ -447,5 +458,86 @@ public class ShadeTest {
         assertFalse("still in", Shade.dropsAlarm(held, "r_1", "c1", true));
         assertFalse("another room's message says nothing of it", Shade.dropsAlarm(held, "r_2", null, false));
         assertFalse(Shade.dropsAlarm(null, "r_1", null, false));
+    }
+
+    @Test
+    public void aBreaksStartTheNextLapNowCarriesTheTaskFocusWouldStart() throws Exception {
+        JSONObject brk = lap(T0, 1).put("phase", "short").put("planned_ms", 5 * MIN);
+        assertEquals("essay", Shade.ringFor(brk, WORDS, T0, 0, null, null, "essay").getJSONObject("actions").getString("task"));
+        assertTrue("no task chosen: a lap on none", Shade.ringFor(brk, WORDS, T0, 0, null, null, null).getJSONObject("actions").isNull("task"));
+        assertFalse("a lap's buttons start nothing", Shade.ringFor(lap(T0, 0), WORDS, T0, 0, null, null, "essay").getJSONObject("actions").has("task"));
+        // A bell still to come whose next lap is now on another task is armed again with it.
+        long at = T0 + 5 * MIN;
+        JSONObject ring = ring(at, "Break over.").put("actions", new JSONObject().put("run", JSONObject.NULL).put("task", "essay"));
+        assertArrayEquals(new int[] { 0, 0 }, Shade.bell(given(1, at, "Break over.").put("task", "essay"), ring, T0, false));
+        assertArrayEquals(new int[] { 1, 1 }, Shade.bell(given(1, at, "Break over.").put("task", "maths"), ring, T0, false));
+    }
+
+    @Test
+    public void aTapGoesToTheServerWithTheTaskOnlyForNext() throws Exception {
+        JSONObject link = json("{\"server\":\"https://h.example\",\"token\":\"t\",\"device\":\"d\"}");
+        JSONObject pause = Shade.tap(link, "pause", "run-1", "essay");
+        assertEquals("t d pause run-1", pause.getString("token") + " " + pause.getString("device") + " " + pause.getString("act") + " " + pause.getString("run"));
+        assertFalse("only next starts a lap on a task", pause.has("task"));
+        assertEquals("essay", Shade.tap(link, "next", "run-1", "essay").getString("task"));
+        JSONObject none = Shade.tap(link, "next", "run-1", null);
+        assertTrue("a lap on no task says so", none.has("task") && none.isNull("task"));
+        assertNull("signed out: the page's way", Shade.tap(json("{\"device\":\"d\"}"), "pause", "run-1", null));
+        assertNull("refused by the server: the page's way", Shade.tap(json("{\"server\":\"https://h.example\",\"device\":\"d\"}"), "pause", "run-1", null));
+        assertNull("no run: the server would refuse it", Shade.tap(link, "pause", null, null));
+    }
+
+    @Test
+    public void aRepliedTapIsDrawnAndAnyOtherAnswerGoesToThePage() throws Exception {
+        String body = "{\"state\":{\"phase\":\"idle\"},\"stamp\":\"2026-12-01T14:57:00.000Z-0000-a1b2c3d4e5f60718\"}";
+        assertEquals("idle", Shade.drawFrom(200, body).getJSONObject("state").getString("phase"));
+        assertEquals("a stale button: the timer as it stands", "idle", Shade.drawFrom(409, "{\"error\":\"run\"," + body.substring(1)).getJSONObject("state").getString("phase"));
+        for (int status : new int[] { 400, 401, 500, 502 }) assertNull(String.valueOf(status), Shade.drawFrom(status, body));
+        assertNull("cut short", Shade.drawFrom(200, "{\"state\":"));
+        assertNull("no stamp to keep the newer by", Shade.drawFrom(200, "{\"state\":{\"phase\":\"idle\"}}"));
+        assertNull(Shade.drawFrom(200, null));
+        JSONObject nullStamp = new JSONObject().put("state", new JSONObject().put("phase", "idle")).put("stamp", JSONObject.NULL);
+        assertNull("a null stamp would outrank every real one", Shade.drawFrom(200, nullStamp.toString()));
+        assertNull("a stamp that is not a string", Shade.drawFrom(200, "{\"state\":{\"phase\":\"idle\"},\"stamp\":7}"));
+    }
+
+    @Test
+    public void aTapIsDrawnHandedOnOfferedAgainOrLeft() throws Exception {
+        assertEquals("the server applied it: drawn, the bell out of the shade", Shade.DRAWN, Shade.settle(200, true, true, false));
+        assertEquals("a stale button, drawn from the timer it carries", Shade.DRAWN, Shade.settle(409, true, true, false));
+        assertEquals("not applied, the page up: it does it", Shade.HANDED, Shade.settle(404, true, false, true));
+        assertEquals("never left, the page up", Shade.HANDED, Shade.settle(null, false, false, true));
+        assertEquals("not applied, no page: a notice opens the app to do it", Shade.UNDONE, Shade.settle(401, true, false, false));
+        assertEquals("never left, no page", Shade.UNDONE, Shade.settle(null, false, false, false));
+        assertEquals("sent twice, never answered: a notice to look, nothing done again", Shade.UNSURE, Shade.settle(null, true, false, false));
+        assertEquals("never handed on, even with a page up", Shade.UNSURE, Shade.settle(null, true, false, true));
+        assertEquals("applied, its body unread: left for the service or the page to show", Shade.LEFT, Shade.settle(200, true, false, false));
+    }
+
+    @Test
+    public void aTapThatWentOutUnansweredGoesOnceMore() throws Exception {
+        assertTrue(Shade.again(null, true));
+        assertFalse("never left: the page's, not a retry", Shade.again(null, false));
+        assertFalse("answered", Shade.again(500, true));
+        assertFalse("answered", Shade.again(200, true));
+    }
+
+    @Test
+    public void aNoticeSaysCouldNotReachOnlyWhenNothingAnswered() throws Exception {
+        assertTrue("asked and nothing answered", Shade.unreached(true, null));
+        assertFalse("reached and refused: a 404 from an older server, a 401, a 5xx", Shade.unreached(true, 404));
+        assertFalse(Shade.unreached(true, 500));
+        assertFalse("no server or token to ask", Shade.unreached(false, null));
+    }
+
+    @Test
+    public void onlyATapTheServerDidNotApplyGoesToThePage() throws Exception {
+        assertTrue("nothing written: no route, DNS, TLS, a connect that timed out", Shade.toPage(null, false, false));
+        assertFalse("written and no answer: it may have been applied, so it is not done twice", Shade.toPage(null, true, false));
+        assertFalse("applied and drawn", Shade.toPage(200, true, true));
+        assertFalse("applied, its body unread: not done twice", Shade.toPage(200, true, false));
+        assertFalse("a stale button, drawn from the timer it carries", Shade.toPage(409, true, true));
+        assertTrue("a 409 without the timer: the page drops a stale run itself", Shade.toPage(409, true, false));
+        for (int status : new int[] { 400, 401, 404, 405, 413, 429, 500, 502, 503 }) assertTrue(status + " writes nothing", Shade.toPage(status, true, false));
     }
 }

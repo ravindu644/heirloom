@@ -7,6 +7,7 @@ import { serverChoice, startApp } from './sync/browser.ts';
 import type { Focus } from './sync/focus.ts';
 import { App, Elsewhere } from './ui/app.tsx';
 import { chooseFrom } from './ui/focus/choice.ts';
+import { cameToFront } from './ui/front.ts';
 import { FirstRun } from './ui/welcome.tsx';
 import { planFor } from './plan.ts';
 import { clock, result, ring, room } from './ui/strings.ts';
@@ -43,7 +44,10 @@ async function start() {
   // and the answer changes only in Android's own screen, so it is looked at on the way back.
   const mayStop = signal(false);
   let lookAtBackground = () => {};
+  // A cold start is a coming to the front too: opened from a notification, its socket is new anyway.
+  cameToFront.value = Date.now();
   onFront(() => {
+    cameToFront.value = Date.now();
     engine.wake();
     for (const part of [app.today, app.progress, app.habits]) part.wake();
     lookAtBell();
@@ -153,6 +157,7 @@ async function start() {
         ringing,
         auto: { break: settings.all.value.auto_break, work: settings.all.value.auto_work },
         tasks: handed.value,
+        chosen: chooseFrom(app.today).chosen?.id ?? null,
         words: {
           bell: bellWords(),
           during: { work: ring.lapElsewhere, short: ring.breakRunning(false), long: ring.breakRunning(true) },
@@ -164,6 +169,8 @@ async function start() {
           note: { title: ring.noteTitle, body: ring.noteBody },
           call: { title: ring.calledTitle, body: ring.calledBody, in: room.imIn, out: room.imOut, youre: ring.youreIn, unreached: ring.unreached },
           starts: { title: ring.callTitle, body: ring.callBody('{room}'), with: ring.callBody('{room}', '{name}') },
+          unsent: ring.tapToFinish,
+          unsure: ring.tapUnsure,
           keeping: ring.keeping,
           channels: { keep: ring.keepChannel, rooms: ring.roomsChannel, bell: ring.bellChannel },
         },
@@ -201,7 +208,9 @@ async function start() {
     // already among them. Begun before midnight it is still today's, the day it will end on; one
     // that rang before midnight and runs on is yesterday's, and still a lap, never the 0th.
     const fig = app.today.figures();
-    const plan = planFor({ state, view, on, today: Math.max(1, fig.laps + (fig.open === null ? 0 : 1)), lengths: focus.lengthsFor(state.task), ahead: engine.now() - Date.now() });
+    // In a break, the task "Start the next lap now" would start, as Focus would: the phone hands it to the server with the tap.
+    const chosen = state.phase === 'work' ? null : chooseFrom(app.today).chosen?.id ?? null;
+    const plan = planFor({ state, view, on, today: Math.max(1, fig.laps + (fig.open === null ? 0 : 1)), lengths: focus.lengthsFor(state.task), ahead: engine.now() - Date.now(), chosen });
     // The distance to the server's clock is smoothed at every ping, so the same bell works out
     // a few ms apart from one run of this to the next. An alarm is not set again for that.
     if (plan && !isPaused(plan)) {

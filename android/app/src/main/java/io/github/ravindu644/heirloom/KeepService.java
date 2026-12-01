@@ -324,6 +324,65 @@ public class KeepService extends Service {
         });
     }
 
+    /** Each try at a button's tap: two fit in the 10 s a receiver may hold the process for. */
+    static final long TAP_MS = 4000;
+
+    /** What came of asking: the reply to draw from or null, the status or null with none, whether any of the request went out, whether there was a server to ask. */
+    interface Asked {
+        void answer(JSONObject reply, Integer status, boolean wrote, boolean tried);
+    }
+
+    /**
+     * A countdown or bell button's tap, for the server to apply (protocol section 6, `/api/timer`).
+     * Sent once more when it went out and no answer came (Shade.again): a repeat is safe, as the
+     * server's run check makes it a 409 or changes nothing.
+     */
+    static void act(Context c, String act, String run, String task, Asked done) {
+        JSONObject l = Shade.link(c);
+        JSONObject body = Shade.tap(l, act, run, task);
+        Request req;
+        try {
+            req = body == null ? null : new Request.Builder().url(l.optString("server") + "/api/timer").post(RequestBody.create(body.toString(), JSON)).build();
+        } catch (IllegalArgumentException e) {
+            req = null;
+        }
+        if (req == null) {
+            done.answer(null, null, false, false);
+            return;
+        }
+        // Whether any of the request went out, on either try: a failure before that is one the
+        // server never saw, whatever the exception (no route, DNS, TLS, a connect that timed out).
+        boolean[] wrote = { false };
+        OkHttpClient once = http.newBuilder().callTimeout(TAP_MS, TimeUnit.MILLISECONDS).eventListener(new okhttp3.EventListener() {
+            @Override
+            public void requestHeadersStart(Call call) {
+                wrote[0] = true;
+            }
+        }).build();
+        send(once, req, wrote, true, done);
+    }
+
+    private static void send(OkHttpClient once, Request req, boolean[] wrote, boolean first, Asked done) {
+        once.newCall(req).enqueue(new Callback() {
+            @Override
+            public void onResponse(Call call, Response res) {
+                JSONObject reply = null;
+                try (res) {
+                    reply = Shade.drawFrom(res.code(), res.body().string());
+                } catch (IOException ignored) {
+                    // A reply cut short is no reply; the status still says whether it was applied.
+                }
+                done.answer(reply, res.code(), wrote[0], true);
+            }
+
+            @Override
+            public void onFailure(Call call, IOException e) {
+                if (first && Shade.again(null, wrote[0])) send(once, req, wrote, false, done);
+                else done.answer(null, null, wrote[0], true);
+            }
+        });
+    }
+
     // A room's notes (protocol section 15): fetched only to word a notification, never written.
     private void notes(String room) {
         JSONObject l = Shade.link(this);

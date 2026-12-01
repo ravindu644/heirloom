@@ -39,7 +39,7 @@ export interface Countdown {
   room(options: { type: 'room'; room: string }): Promise<void>;
   /** One bell from Settings, played by the phone as a notification sounds. */
   preview(options: { sound: string }): Promise<void>;
-  /** A tap on a button, from ActionActivity. One made while the app was away arrives when this is called. */
+  /** A tap on a button, from Shade.tapped when the server did not apply it. One made while the app was away arrives when this is called. */
   addListener(event: 'action', heard: (data: { act: string; run?: string | null }) => void): Promise<unknown>;
 }
 

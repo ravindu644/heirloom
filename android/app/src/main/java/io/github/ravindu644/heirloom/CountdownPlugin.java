@@ -15,8 +15,8 @@ import org.json.JSONObject;
 
 /**
  * The page's one way to the phone's drawer (Shade): the timer it plans, the called lap, and what
- * the background service needs. And the way back: the countdown's buttons only carry the person's
- * tap to the app, whose own code is the one writer of the timer (see ActionActivity).
+ * the background service needs. And the way back: a countdown or bell button's tap the server
+ * did not apply comes to the page, as a tap on Focus would (see Shade.tapped).
  * Java, not Kotlin: the app module is Java and stays free of the Kotlin plugin.
  */
 @CapacitorPlugin(name = "Countdown")
@@ -25,6 +25,8 @@ public class CountdownPlugin extends Plugin {
     static final String ACT = "io.github.ravindu644.heirloom.ACT";
     // The timer's run the button was drawn for, so the app can drop a tap on a stale notification.
     static final String RUN = "io.github.ravindu644.heirloom.RUN";
+    // With `next`: the task Focus would start the lap on, for the server, which cannot ask Focus.
+    static final String TASK = "io.github.ravindu644.heirloom.TASK";
 
     // The plugin of the app that is up now, with its WebView; null while there is none.
     private static CountdownPlugin live;

@@ -30,15 +30,6 @@
 
         </activity>
 
-        <!-- The countdown's buttons. Its own empty task, so finishing it leaves the screen as it was. -->
-        <activity
-            android:name=".ActionActivity"
-            android:theme="@android:style/Theme.NoDisplay"
-            android:taskAffinity=""
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:exported="false" />
-
         <!-- Holds the read-only socket while heirloom is closed (ARCHITECTURE section 6). -->
         <service
             android:name=".KeepService"
@@ -49,7 +40,8 @@
                 android:value="Keeps a connection to the user's own self-hosted server, so a timer started, paused or stopped on another device rings or goes quiet on this phone on time, and notes and calls from the user's study rooms arrive. No push service is used." />
         </service>
 
-        <!-- The bell's and a called lap's alarms, and boot and update, which clear alarms and the service. -->
+        <!-- The bell's and a called lap's alarms, the countdown's and the bell's buttons, and boot and
+             update, which clear alarms and the service. -->
         <receiver android:name=".Receiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
