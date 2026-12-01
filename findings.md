@@ -129,3 +129,5 @@ when it is done.
 - Demo sheet-subtask-carry: scrollIntoView then reading the box would miss under smooth scrolling; pass behavior 'instant' (code review, nit).
 - Day cards: laps of a purged task (task null) join the "Nothing in particular" card beside laps run for no task; key by the session's own task id if it shows up (code review, nit).
 - Theme: another open tab or the installed window keeps its old light or dark until reloaded; a 'storage' listener on heirloom-theme would carry a new pick across (code review, nit).
+- room-eight: a long name ("isuru_the_night_owl_of_block_c") and the line under it run under the cheer button at 412 and 1440, light and dark; design-audit does not catch it (design review, 2026-12-01).
+- tests/e2e/fit-halves.spec.ts:110 failed once under the full run: its own heirloomd took past the shutdown deadline ("context deadline exceeded"); passed 3 of 3 alone (2026-12-01).

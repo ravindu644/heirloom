@@ -34,7 +34,9 @@ against a saved copy of its source.
    Technique, and nine principles that follow.
 4. [sync.md](sync.md): how products keep devices in step online and offline.
 5. [stack.md](stack.md): Android alarms, app shells, server runtimes, storage, tunnels, UI libraries.
-6. [references.md](references.md): every source, and the fact-check table.
+6. [notification-actions.md](notification-actions.md): how a button in the shade does its job without
+   opening anything (2026-12-01).
+7. [references.md](references.md): every source, and the fact-check table.
 
 The decisions drawn from these pages are in [../PRODUCT.md](../PRODUCT.md) and
 [../ARCHITECTURE.md](../ARCHITECTURE.md). The agents' raw reports are in [raw/](raw/).

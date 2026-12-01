@@ -624,8 +624,8 @@ Built once in `client/src/ui/kit/` and reused.
   11:19, 16 minutes"; stopped, "17:03 to 17:17, stopped, 14 minutes"; across midnight "23:46 Fri
   to 00:31, 31 of 45 minutes today" (it ended after the shown day: "23:46 to 00:31 Sat, 14 of 45
   minutes here"); beside another lap "25 minutes, 15 of them already counted, ran on two
-  devices"; paused, "14:00 to 14:31, 25 minutes, paused 6 minutes" (the sliver draws it whole:
-  only the pause's length is kept); set aside ", not counted". Clock times are rounded to the
+  devices"; paused, "14:00 to 14:31, 25 minutes, paused 6 minutes" (the sliver leaves the gap where
+  the pause was: a lap is drawn as its pieces; one from before pauses were kept is drawn whole); set aside ", not counted". Clock times are rounded to the
   nearest minute, and a lap's minutes are the difference of its shown times (everywhere in the
   app a duration is said to the nearest minute, never cut down). "already counted" is said only
   where another lap really covered minutes. The hours are named once, over the slivers on 56px, over a `hair` rule in `line` (the one line in the list),
@@ -680,7 +680,9 @@ Built once in `client/src/ui/kit/` and reused.
     is never crushed. (The time once sat on its own line under the name at 220px, sunk beside
     its label and pushing the week to the panel's edge.)
     **The lane** is one grey (`raised`) across its window. A lap that ran is a filled block, yours
-    `you` and everyone else's `muted`; the lap running is filled as far as now. A break is a gap.
+    `you` and everyone else's `muted`; the lap running is filled as far as now. A break is a gap,
+    and so is a pause: a lap is drawn as its pieces between its pauses (the user, 2026-12-01: an
+    hour's dinner inside a lap was drawn as an hour of focus).
     Nothing else is drawn in a lane. **The hours carry now:** one row of hours over the first
     panel's lane, `ink` over a `stroke` line of `ink` up to now and `muted` over a `hair` of `line`
     after, "now" where the heavy line ends; hour names at least 56px apart, and the one within

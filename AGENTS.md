@@ -31,6 +31,7 @@ One **lead** session runs the roadmap and is the only one that commits. It split
 | qa | `qa-engineer` | `tests/`, `tools/sim/` |
 | design review | `design-reviewer` | nothing; writes `reviews/<section>/<screen>.md` |
 | design options | `product-designer` | nothing in the app; draws options as one page for the user to pick |
+| research | `deep-researcher` (one per angle, in parallel) | nothing in the app; saves pages under `docs/research/pages/` and reports checked-at-source claims |
 
 A lane that needs a change outside its folder asks the lead in its report; it never edits there.
 `contracts/` changes only through the lead, and both sides re-run fixtures after.
@@ -43,7 +44,8 @@ A lane that needs a change outside its folder asks the lead in its report; it ne
    disjoint folders. Brief like a peer: the goal, the boxes, the files to read (only those), what
    is ruled out, the check that proves done, the skills to load. From the second section on,
    resume a lane's agent with SendMessage: it keeps its code in context.
-3. **Build.** Lanes do not commit. A lane ends every process it started (dev servers, emulators,
+3. **Build.** Lanes do not commit, and never run `git stash`, `checkout`, `reset` or `restore`: the
+   tree holds every lane's uncommitted work. To try old code, use a `git worktree` of HEAD. A lane ends every process it started (dev servers, emulators,
    browsers, and every background shell, wait loop or queued run) before it reports. Never leave
    a loop that waits for port 8788 to free and then starts a run: it fires after the lane is gone
    and collides with the lead's `make check`. Port busy: wait in the foreground, or report and
@@ -67,7 +69,9 @@ A lane that needs a change outside its folder asks the lead in its report; it ne
 - `contracts/` is the only definition of the wire format, the datasets and their fields. Fixtures
   in `contracts/fixtures/` run in both Go and TS tests.
 - `client/src/core/merge.ts` and `server/sync/` are the only places a cell is compared or applied.
-  One logged exception: the phone's `Shade.java` keeps the newer of two timer feeds by stamp (ARCHITECTURE section 6).
+  Logged exceptions: the phone's `Shade.java` keeps the newer of two timer feeds by stamp (ARCHITECTURE
+  section 6); `server/timer/tap.go` stamps a notification tap after the timer cell it follows and
+  reads a held row's stamp, as section 11 says (protocol section 6, `/api/timer`).
 - `DESIGN.md` is the only file with colour, font, size, radius and duration values. UI code uses
   the generated `tokens.css`; `tools/style-check.mjs` fails on a literal.
 - `client/src/ui/kit/` holds the shared components. A screen that needs a button, a sheet or a list
@@ -117,7 +121,8 @@ adjectives: "4 of 5 pomodoros" beats "great progress". The lead does a copy pass
 
 ## Self-improvement
 - **Tools:** a command sequence run twice, or a script you would run again, becomes
-  `tools/<name>.mjs` with a usage line at the top and a row in the Tools table below.
+  `tools/<name>.mjs` with a usage line at the top and a row in the Tools table below. One logged
+  exception: `tools/research/` is Python (standard library only), the research method's own helpers.
 - **Gotchas:** anything that took more than two tries becomes one line with its why, below.
 - **Skills:** a lesson about how to do a kind of work goes into `skills/<name>/SKILL.md`.
 - Keep this file under about 150 lines. Merge duplicates, prune what no longer bites.
@@ -131,6 +136,8 @@ adjectives: "4 of 5 pomodoros" beats "great progress". The lead does a copy pass
 | A new dataset or field, anything touching sync | `sync-change` |
 | A UI gate, a build about to go to the user, anything called confusing | `stranger-walk` |
 | Anything on the phone or the server | `device-test` |
+| A notification, its buttons, or work the phone does in the background | `android-notifications` |
+| Research, or a decision resting on facts outside this repository | `deep-research` |
 
 ## Tools
 | Tool | Use |
@@ -139,12 +146,11 @@ adjectives: "4 of 5 pomodoros" beats "great progress". The lead does a copy pass
 | `make dev` / `web` / `server` / `apk` | Vite beside heirloomd / the built app / the binary for here and arm64 / the debug APK |
 | `make deploy`, `make server-rss` | Build for the server's CPU, copy it there and run `install.sh` (the script a release installs with) / print its memory |
 | `tools/sim/soak.ts`, `load.ts` | Many devices at random against a server for an hour, or a burst of them for a memory reading; `--url --invites --rss --minutes --seed` |
-| `tools/tokens.mjs` | DESIGN.md to `client/src/ui/tokens.css`, fonts included. Run by `make tokens` |
-| `tools/style-check.mjs` | Fails on a colour, font name or duration literal in `client/src/ui/` |
+| `tools/tokens.mjs`, `style-check.mjs` | DESIGN.md to `client/src/ui/tokens.css`, fonts included (`make tokens`) / fails on a colour, font name or duration literal in `client/src/ui/` |
 | `tools/design-audit.mjs` | Every demo state, built, in a browser at 412, 471 and 1440 against DESIGN.md: type, colour, shape, space, left edge, bearing, rhythm, touch, header, scroll |
-| `tools/budget.mjs` | Built JS, CSS, fonts and the server binary against ARCHITECTURE section 7 |
+| `tools/budget.mjs`, `contracts-check.mjs` | Built JS, CSS, fonts and the server binary against ARCHITECTURE section 7 / every cell, session and timer state in the fixtures against the schemas |
 | `tools/bells.mjs` | Draws the three bells and writes them to `client/public/sounds/` and the phone's `res/raw/` (needs ffmpeg) |
-| `tools/contracts-check.mjs` | Every cell, session and timer state in the fixtures against the schemas |
+| `tools/research/dump_site.py`, `kwic.py` | Save a whole site to disk / show each keyword in context in a saved page, to check a claim at its source (the `deep-research` skill) |
 | `tools/icons.mjs` | The installable web app's icons and manifest, from DESIGN.md's colours, into `client/public/` |
 | `tools/readme/shoot.ts` | The README's pictures: a seeded throwaway server on 8799, seven phone screens and the hero, into `docs/resources/readme/`. Run after `make server` |
 
@@ -162,7 +168,7 @@ adjectives: "4 of 5 pomodoros" beats "great progress". The lead does a copy pass
 - `go.mod` says `go 1.26.0`, not `go 1.26`: the SQLite driver sets that floor and Go rewrites the line.
 - Never pass a cancellable context to a SQLite call in `server/`: a cancelled call makes the driver
   drop the connection, the checkpoint at close is skipped and a `-wal` file is left behind.
-- SQLite before 3.51.3 can corrupt a WAL database (Ubuntu 24.04 ships 3.45.1): use the bundled one. Node does not support the 4.14 kernel of the arm64 container it was first measured on: the server is Go.
+- SQLite before 3.51.3 can corrupt a WAL database (Ubuntu 24.04 ships 3.45.1): use the bundled one.
 - `@capacitor/local-notifications` silently falls back to an inexact alarm without the exact-alarm
   permission. Declare `USE_EXACT_ALARM` and check `checkExactNotificationSetting()`.
 - Android hands an activity its first intent again when it is restored after a process kill: an
@@ -171,8 +177,8 @@ adjectives: "4 of 5 pomodoros" beats "great progress". The lead does a copy pass
   a class added by hand to an element Preact renders is wiped when its `class` changes (use a `data-` attribute).
 - `make deploy` and `make release-apk` build from the working tree: while a lane is editing, build
   from a clean `git worktree` of HEAD (copy `release.keystore` in), or half-made work ships.
+- A notification button is a broadcast to our own receiver, never an activity: even a see-through one
+  recolours the bars, and Android 12+ forbids opening the app from a button's receiver (`android-notifications`).
 - Chrome throttles timers in background tabs. The laptop's end-of-phase alert comes from Web Push,
   not from a `setTimeout` in the page.
 - Cloudflare closes idle WebSockets and restarts its servers: ping every 25 s and always reconnect.
-- Wall-clock last-writer-wins lets a device with a fast clock overwrite real edits. Stamps use
-  server-corrected time, and the server refuses stamps more than 5 minutes ahead.

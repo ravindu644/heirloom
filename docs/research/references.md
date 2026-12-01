@@ -106,3 +106,24 @@ about itself, or a source read only as an abstract. ❌ not confirmed: left out.
 - Francesco Cirillo's current website (404); the 2007 paper used instead.
 - Bun, Deno, Go and Rust memory could not be measured locally (toolchain downloads were blocked);
   section 0 of the roadmap measures the real server.
+
+## Notification actions (2026-12-01)
+
+Fetched 2026-12-01; saved copies under `docs/research/pages/notification-actions/` (gitignored).
+
+| Claim | Source | Status |
+|---|---|---|
+| An action can start a BroadcastReceiver so it does not interrupt the app | developer.android.com/develop/ui/views/notifications/build-notification | ✅ |
+| Android 12+: no activity from a notification trampoline receiver or service | developer.android.com/about/versions/12/behavior-changes-12 | ✅ |
+| AOSP blocks only a start "exclusively due to notification" | AOSP NotificationManagerService.java (main) | ✅ |
+| "Don't start activities from broadcast receivers ... consider displaying a notification" | developer.android.com/develop/background-work/background-tasks/broadcasts | ✅ |
+| goAsync: about 10 s to finish(), the limit still applies | developer.android.com/reference/android/content/BroadcastReceiver | ✅ |
+| A notification PendingIntent's temp allowlist is 30000 ms by default | AOSP core/res/res/values/config_device_idle.xml line 124 | ✅ |
+| Cached apps frozen 10 s after; unfrozen at once to receive an intent; manifest broadcasts not queued; frozen apps' TCP sockets terminated | source.android.com/docs/core/perf/cached-apps-freezer | ✅ |
+| Android 15: a request outside a valid process lifecycle gets an exception | developer.android.com/about/versions/15/behavior-changes-all | ✅ |
+| AOSP background broadcast timeout 60 s, against the reference's "30 seconds or even a bit more" | AOSP ActivityManagerService.java; BroadcastReceiver reference | ⚠️ conflict, 10 s used |
+| DeskClock, Goodtime, Tomato, Media3 use getService; Fossify Clock getBroadcast with goAsync | each app's source at the commits in the agents' reports | ✅ Goodtime and Fossify checked; others reported |
+| Capacitor local-notifications 8.3.1: every action is getActivity; issue #512 closed and locked 2026-03-12 | github.com/ionic-team (plugin source, issue JSON) | ✅ |
+| Agento moved its actions from a translucent activity to a receiver (October 2026) | github.com/vsreddyh/Agento issue 368, PR 376 | ⚠️ a 0-star repository |
+| Samsung freezer (Freecess) behaviour | developer GitHub threads only | ⚠️ field reports; no Samsung document |
+| How Samsung's freezer treats a running receiver; whether SystemUI sends actions as foreground broadcasts | none | ❌ not found, left out |
