@@ -73,8 +73,8 @@ function history(from = '2026-09-07', first = '2026-09-14'): Record<string, numb
   return minutes;
 }
 
-// A session as the demo writes it; what it gave the day is worked out by `dayOf`.
-type Raw = Omit<TimelineEntry, 'day_ms' | 'split_ms' | 'off_ms' | 'began' | 'ends' | 'fill'>;
+// A session as the demo writes it; what it gave the day is worked out by `dayOf`. With no pieces it ran without a pause.
+type Raw = Omit<TimelineEntry, 'day_ms' | 'split_ms' | 'off_ms' | 'began' | 'ends' | 'fill' | 'pieces'> & { pieces?: [number, number][] };
 
 /**
  * A day as the core's `day()` gives it, from its sessions and moments: each counted lap's part
@@ -114,6 +114,7 @@ function dayOf(day: string, raw: Raw[], moments: Moment[]): DayView {
       }
       return {
         ...entry,
+        pieces: entry.pieces ?? [[entry.started, entry.ended]],
         // As full as it ran, by the core's own rule; the demo's laps are planned at 25 minutes.
         fill: entry.kind !== 'work' ? 0 : fill({ outcome: entry.outcome, started: entry.started, ended: entry.ended, paused_ms: entry.ended - entry.started - entry.ran_ms, planned_ms: LAP }),
         day_ms,
@@ -282,8 +283,8 @@ export function demoProgress(record: DemoRecord, lapNow: () => number): Progress
         lap('s1', 7, 30, { ...routine, outcome: 'stopped', ended: at(DAY, 7, 46), ran_ms: 16 * MIN }),
         lap('s2', 8, 15, pointers), rest('s2r', 8, 40),
         lap('s3', 8, 45, pointers),
-        // Held for six minutes on the way: its line says so.
-        lap('s4', 10, 0, { ...notes, ended: at(DAY, 10, 31), ran_ms: LAP }),
+        // Held for six minutes on the way: its line says so, and its sliver has the gap.
+        lap('s4', 10, 0, { ...notes, ended: at(DAY, 10, 31), ran_ms: LAP, pieces: [[at(DAY, 10, 0), at(DAY, 10, 12)], [at(DAY, 10, 18), at(DAY, 10, 31)]] }),
         lap('s5', 10, 50, ttt), rest('s5r', 11, 15),
         lap('s6', 11, 20, ttt),
         lap('s7', 13, 0, html), rest('s7r', 13, 25),
@@ -293,6 +294,8 @@ export function demoProgress(record: DemoRecord, lapNow: () => number): Progress
         lap('s11', 17, 24, refining),
         lap('s12', 17, 57, { ...refining, outcome: 'stopped', ended: at(DAY, 18, 14), ran_ms: 17 * MIN }),
         lap('s13', 18, 31, { ...email, outcome: 'stopped', ended: at(DAY, 18, 43), ran_ms: 12 * MIN }),
+        // Paused an hour and 24 minutes for dinner, the user's own: 25 minutes, drawn as two pieces with dinner a gap between.
+        lap('s14', 18, 50, { ...email, ended: at(DAY, 20, 39), pieces: [[at(DAY, 18, 50), at(DAY, 19, 6)], [at(DAY, 20, 30), at(DAY, 20, 39)]] }),
       ],
       moments: [
         { kind: 'done', id: 'routine', at: at(DAY, 7, 46), title: 'Morning routine' },

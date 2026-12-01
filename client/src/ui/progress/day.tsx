@@ -205,7 +205,7 @@ export function Day({ progress, day, today, onToday }: { progress: Progress; day
             <Lane
               window={w}
               laps={[
-                ...laps.map((lap) => ({ start: lap.started, end: lap.ended, kind: counts(lap) ? undefined : ('aside' as const) })),
+                ...laps.flatMap((lap) => lap.pieces.map(([start, end]) => ({ start, end, kind: counts(lap) ? undefined : ('aside' as const) }))),
                 ...card.rests,
                 ...(card.done === undefined ? [] : [{ start: card.done, end: card.done, kind: 'tick' as const }]),
               ]}

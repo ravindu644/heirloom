@@ -220,6 +220,7 @@ const member = (id: string, name: string, more: Partial<MemberView> = {}): Membe
   picture: null,
   laps: [],
   runStart: null,
+  runPieces: [],
   week: null,
   away: false,
   phase: 'idle',
@@ -264,8 +265,10 @@ export function demoRooms(seed: DemoRoom, now: () => number, prefs: { all: { val
   });
   const four = [
     you,
-    member('sachi', 'sachi', { picture: pic('sachi'), laps: ran(150, 120, 45), runStart: at - 14 * MIN, phase: 'work', lap: 3, ends_at: at + 11 * MIN + 5000, task: 'Linked lists: insert and delete', today_ms: 75 * MIN, today_laps: 3, week_ms: 6 * HOUR, last: lap(2, 14) }),
-    member('dilan', 'dilan', { picture: pic('dilan'), laps: ran(200, 165, 95, 30), phase: 'short', lap: 4, ends_at: at + 3 * MIN + 20000, today_ms: 100 * MIN, today_laps: 4, week_ms: 4 * HOUR + 10 * MIN, last: lap(3, 2, ['me', 'sachi']) }),
+    // Her lap in progress held eight minutes on the way: two pieces, the second running to now.
+    member('sachi', 'sachi', { picture: pic('sachi'), laps: ran(150, 120, 50), runStart: at - 14 * MIN, runPieces: [[at - 22 * MIN, at - 16 * MIN], [at - 8 * MIN, null]], phase: 'work', lap: 3, ends_at: at + 11 * MIN + 5000, task: 'Linked lists: insert and delete', today_ms: 75 * MIN, today_laps: 3, week_ms: 6 * HOUR, last: lap(2, 25) }),
+    // His second lap paused half an hour: drawn as its two pieces with the pause a gap.
+    member('dilan', 'dilan', { picture: pic('dilan'), laps: [...ran(200), [at - 165 * MIN, at - 152 * MIN], [at - 120 * MIN, at - 108 * MIN], ...ran(95, 30)], phase: 'short', lap: 4, ends_at: at + 3 * MIN + 20000, today_ms: 100 * MIN, today_laps: 4, week_ms: 4 * HOUR + 10 * MIN, last: lap(3, 2, ['me', 'sachi']) }),
     member('amaya', 'amaya', { away: true, today_ms: 50 * MIN, today_laps: 2, week_ms: 2 * HOUR + 5 * MIN }),
   ];
   const eight = [
@@ -280,7 +283,8 @@ export function demoRooms(seed: DemoRoom, now: () => number, prefs: { all: { val
       week_ms: 3 * HOUR,
       last: lap(4, 30),
     }),
-    member('nethmi', 'nethmi', { phase: 'work', lap: 2, paused: true, today_ms: 60 * MIN, today_laps: 2, week_ms: 5 * HOUR }),
+    // Paused: her lap ends where she paused it, not at now.
+    member('nethmi', 'nethmi', { phase: 'work', lap: 2, paused: true, runStart: at - 17 * MIN, runPieces: [[at - 30 * MIN, at - 19 * MIN], [at - 15 * MIN, at - 9 * MIN]], today_ms: 60 * MIN, today_laps: 2, week_ms: 5 * HOUR }),
     member('isuru', 'isuru_the_night_owl_of_block_c', { phase: 'long', lap: 4, ends_at: at + 11 * MIN, today_ms: 200 * MIN, today_laps: 8, week_ms: 9 * HOUR, last: lap(5, 4) }),
     member('tharu', 'tharu', { today_ms: 0, today_laps: 0, week_ms: 45 * MIN }),
     four[3]!,

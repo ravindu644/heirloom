@@ -17,6 +17,7 @@ import type { Rooms } from '../sync/rooms.ts';
 import type { Settings as SettingsData, Sound } from '../sync/settings.ts';
 import type { Today } from '../sync/today.ts';
 import css from './app.module.css';
+import { cameToFront } from './front.ts';
 import { Settings } from './settings.tsx';
 import { DESTINATIONS, Shell } from './shell.tsx';
 import type { Destination } from './shell.tsx';
@@ -143,15 +144,18 @@ export function App({ engine, focus, today, progress, habits, rooms, settings, i
   const account = engine.account.value;
   const sync = engine.sync.value;
   const unsent = engine.unsent.value;
-  // A dropped connection is said once it has lasted two seconds, or at once when the device says it
-  // has no network. The phone's app comes back from the background with a dead socket and has a new
-  // one within a second: "No connection" flashed over that, about nothing.
+  // Just after the app comes to the front, a dropped connection is said once it has lasted two
+  // seconds: the phone's app comes back from the background with a dead socket and has a new one
+  // within a second, and "No connection" flashed over that, about nothing. Any other time, and when
+  // the device says it has no network, it is said at once (a silent socket is already 35 s late).
   const down = sync === 'offline';
+  const justFront = () => Date.now() - cameToFront.peek() < 3000;
   // Already offline when the screen is first drawn (opened with no network, a demo state): said at once.
   const [lasted, setLasted] = useState(down);
   useEffect(() => {
     if (!down) return setLasted(false);
-    const wait = setTimeout(() => setLasted(true), 2000);
+    // Looked at a moment later: the dead socket's close may be heard just before the coming to the front.
+    let wait = setTimeout(() => (wait = setTimeout(() => setLasted(true), justFront() ? 1700 : 0)), 300);
     return () => clearTimeout(wait);
   }, [down]);
   const offline = down && (lasted || !navigator.onLine);

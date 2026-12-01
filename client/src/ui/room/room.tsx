@@ -263,15 +263,16 @@ function stretch(now: number, wide: boolean, members: MemberView[]): Window {
     const from = Math.max(midnight, now - 3.75 * HOUR);
     return { from, to: from + 6 * HOUR };
   }
-  const first = Math.max(midnight, Math.min(now, ...members.flatMap((m) => m.laps.map(([start]) => start))));
+  const first = Math.max(midnight, Math.min(now, ...members.flatMap((m) => lapsOf(m, now).map((lap) => lap.start))));
   const day = new Date(now);
   return { from: Math.min(day.setHours(8, 0, 0, 0), hourOf(first)), to: Math.max(day.setHours(20, 0, 0, 0), hourOf(now) + HOUR) };
 }
 
 // One person's day on their report: from the hour of their first lap, or midnight, to the hour after now, at least six hours.
 function dayOf(m: MemberView, now: number): Window | null {
-  const first = m.laps[0]?.[0] ?? m.runStart;
-  if (first === null || first === undefined) return null;
+  // A paused lap's first piece starts before its runStart, so the lap in progress counts from that piece.
+  const first = lapsOf(m, now)[0]?.start;
+  if (first === undefined) return null;
   const from = hourOf(Math.max(midnightOf(now), first));
   return { from, to: Math.max(hourOf(now) + 2 * HOUR, from + 6 * HOUR) };
 }
@@ -296,9 +297,12 @@ const openReport = (id: string) => {
 };
 const closeReport = () => (opened ? ((opened = false), history.back()) : location.replace('#/room'));
 
-// A member's laps today, start to end in server ms, and the one in progress as far as now.
-// ponytail: a paused lap is drawn to now as well; the moment it paused is not in the room message.
-const lapsOf = (m: MemberView, now: number) => [...m.laps.map(([start, end]) => ({ start, end })), ...(m.runStart !== null ? [{ start: m.runStart, end: now }] : [])];
+// A member's laps today as their pieces between pauses, start to end in server ms, and the one in
+// progress as far as now, or as far as its pause. From an older server it has no pieces: one block from runStart.
+const lapsOf = (m: MemberView, now: number) => [
+  ...m.laps.map(([start, end]) => ({ start, end })),
+  ...(m.runPieces.length ? m.runPieces.map(([start, end]) => ({ start, end: end ?? now })) : m.runStart !== null ? [{ start: m.runStart, end: now }] : []),
+];
 
 /** Each picture of the room as a URL an `img` shows, by hash, once the core has it. */
 function usePictures(rooms: Rooms, hashes: (string | null)[], { account, online }: Holder) {

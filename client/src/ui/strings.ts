@@ -258,6 +258,10 @@ export const ring = {
   // A called lap's notification once you are in, and when the server could not be reached.
   youreIn: "You're in. It starts at {time}.",
   unreached: 'Could not reach your server.',
+  // Under it, when a button's tap could not be done in the background.
+  tapToFinish: 'Tap to open heirloom and do it there.',
+  // When a button's tap went out twice and no answer came: it may have landed, so the app only opens.
+  tapUnsure: 'Could not confirm that tap. Open heirloom to check.',
 };
 
 // A second tab of the same browser: it shares the first one's laps and must not run beside it.
