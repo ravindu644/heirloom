@@ -661,6 +661,49 @@
    "now": 1800000300000,
    "device": "a1b2c3d4e5f60718",
    "expect": null
+  },
+  {
+   "name": "stopped while paused: the pauses that ended go with the row, the one standing does not (the lap ended when it began)",
+   "state": {
+    "phase": "work",
+    "run": "run-7f3a",
+    "task": "task-pointers",
+    "started": 1800000000000,
+    "paused_at": 1800001200000,
+    "paused_ms": 180000,
+    "planned_ms": 1500000,
+    "set_index": 1,
+    "pauses": [
+     [
+      1800000300000,
+      1800000480000
+     ]
+    ]
+   },
+   "written": 1800001200000,
+   "end": "stop",
+   "now": 1800003600000,
+   "device": "a1b2c3d4e5f60718",
+   "expect": {
+    "id": "run-7f3a",
+    "stamp_at": null,
+    "row": {
+     "kind": "work",
+     "task": "task-pointers",
+     "started": 1800000000000,
+     "ended": 1800001200000,
+     "planned_ms": 1500000,
+     "paused_ms": 180000,
+     "pauses": [
+      [
+       1800000300000,
+       1800000480000
+      ]
+     ],
+     "outcome": "stopped",
+     "device": "a1b2c3d4e5f60718"
+    }
+   }
   }
  ],
  "bell": [

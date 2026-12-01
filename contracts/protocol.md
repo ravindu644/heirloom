@@ -163,7 +163,7 @@ Actions, each a pure function of the state, the action and `now`:
 |---|---|
 | `start` (`phase`, `run`, `task`, `planned_ms`, and `new_set` when wanted) | That phase, `started = now`, no pause. A lap started over a lap begun under 60000 ms of running time ago takes that lap's index, as after a stop: the first was a start taken back. With `new_set: true` a lap is lap one (index 0), whatever came before: a device asks for it when the last run belongs to an earlier local day (the day of its bell if it rang, else of the timer cell's stamp), so yesterday's half set does not decide today's long break. A run that is counting now belongs to no earlier day, however long ago it began: a six hour lap begun at 20:00 is one sitting at 01:00. A break keeps the `set_index`. A lap takes the index of the next lap: the idle state's own; one more (wrapping after 3) when the state is a lap, over or not, or a short break; 0 after a long break |
 | `pause` | `paused_at = now`. Nothing when idle, in a break, paused or over: only a lap pauses. A break is skipped (`start` a lap) or ended (`stop`). A break already paused, by a build before this rule, still resumes |
-| `resume` | `paused_ms += now - paused_at`, `paused_at = null`. Nothing unless paused |
+| `resume` | `paused_ms += now - paused_at`, `pauses` gains `[paused_at, now]` (while it holds fewer than 48), `paused_at = null`. Nothing unless paused |
 | `extend` (`ms`) | `planned_ms += ms`. Nothing when idle. After the bell it reopens the lap if the new end is still ahead of `now`; if not, nothing: minutes nobody worked are not added |
 | `stop` | Idle, every other field as the schema's idle state, `set_index` the next lap's index by the same rule as `start`. A lap that is stopped has had its place in the set: after lap 1 is stopped, the next start is lap 2. Except a lap stopped before the bell with under 60000 ms of running time (`now - started - paused_ms`, or to the pause when it is paused): that was a start taken back, it keeps its index for the next start, and section 11 writes no row for it. Stopping lap 4 starts a new set at lap 1 and earns no long break: a break is what a bell gives |
 
@@ -171,6 +171,49 @@ There is one way to end a lap before its bell, and it is `stop`. (Until 2026-11-
 gave its place back and a second button set a lap aside; the user's second hour with the app
 found two stops that nobody could tell apart.) A lap is set aside afterwards, from the timeline
 (section 13). The session row is written by whoever sees the run end or ends it (section 11).
+
+**Pauses.** `pauses` is the run's pauses that have ended, oldest first, each `[from, to]` in
+server ms: where the lap stood still, so a timeline can draw the gap where it was. It is for
+drawing only. Every count still takes a lap's paused time from its start, `[started +
+paused_ms, ended]` (section 7): two builds, one with `pauses` and one without, give the same
+minutes. `paused_ms` stays the total, and the authority for it. At most 48: a pause past them
+still counts in `paused_ms` and is drawn as if the lap ran through it. Written only when it holds a pause: `start` and `stop` leave it out, and a state without it
+(an older build's, or one never paused) reads as `[]`; a lap drawn from one is solid.
+
+**A tap the server applies.** `POST /api/timer` with `token`, `device`, `act`, `run`, and `task`
+for `next`. A phone's notification button acts this way: the app's page may be asleep in the
+background, and a tap handed to it does nothing until it wakes. The server applies the act to
+the timer it holds, by this section's actions and section 11's closing rule, and writes the
+result as one push from the asking device, so every device hears it at once.
+
+- `act` is one of `pause`, `resume`, `stop`; `break` (start the phase `next` names after a lap:
+  the break it earned); `next` (start a lap, on `task` or on none); `rest` (stop).
+- It acts only on the run the button was drawn for: the timer's `run` is `run`, or, for `rest`,
+  `run` followed by `_` (the phase an automatic start made at its bell, section 16). Otherwise
+  409 `run`, and nothing is written.
+- What it writes, in one push: the new timer state; and for `stop`, `rest`, `break` and `next`
+  when a run is open or has rung, that run's row as section 11 closes it (the bell's row when
+  it is over, a stop's otherwise), unless section 11 says a row already held tells it.
+- A start's lengths, as a device's: for a lap, `work_ms` of `task`'s row; for a break,
+  `short_ms` or `long_ms` of the lap's task; each one missing falls back to `settings/current`,
+  then to 25, 5 and 15 minutes. A break's `task` is `null`. `new_set` as a device would ask for
+  it, by the account's latest `utc_offset_min`. The run id is new: 32 random hexadecimal
+  characters, as a device makes one.
+- The stamp is the asking device's: its time `max(server now, the timer cell's stamp time)`, its
+  counter one above the timer cell's when the two times are the same and 0 otherwise, and that
+  device's id. A stop's row takes the same stamp; a bell's row is stamped as section 11 says.
+  This is the one place the server stamps (section 9).
+- The reply is `{"state": …, "stamp": "…"}`, the timer as it now stands, and the 409 carries the
+  same, so the phone redraws from either without waiting for its socket. A part the server does
+  not have is left out, never `null`: no `stamp` when the account has no timer cell, and neither
+  when the cell is one the server cannot read (a newer build's). 400 `bad_request` for an unknown
+  act or a missing run; 401 `token` as for `/api/sync`.
+- Only a 200 writes. So the phone hands a tap to the page (or opens the app, as before) when it
+  drew nothing from the reply and the server certainly applied nothing: any answer but a 200, or
+  no answer to a request that never left the phone. A request that left with no answer may have
+  been applied: the phone does not hand it on (the page would apply it a second time), leaves the
+  bell where it is for a second tap (which gets a 409 if the first landed), and shows the truth
+  when its socket or the page catches up.
 
 Fixture: `timer.json`.
 
@@ -241,7 +284,7 @@ Fixture: `streak.json`.
 
 | File | A runner does |
 |---|---|
-| `merge.json` `stamps` (devices only; the server never stamps) | Makes a clock for `device`. A step with `now` stamps an edit and must get `stamp`; a step with `see` shows the clock that stamp |
+| `merge.json` `stamps` (devices only; the server stamps nowhere but section 6's `/api/timer`, as the device that asked) | Makes a clock for `device`. A step with `now` stamps an edit and must get `stamp`; a step with `see` shows the clock that stamp |
 | `merge.json` `merge` | Applies `cells` to an empty store, in the given order and in reverse (every order when there are six or fewer), and must end with exactly the cells in `expect` |
 | `merge.json` `drift` | Asks whether `stamp` is acceptable at `server_time` and must get `accept` |
 | `timer.json` | Starts each case from `from`, or idle at index 0. A step with `do` applies that action at `at`; a step with `expect` compares only the keys it lists. A key is a field of the state, one of section 6's worked-out values, or `state` for the whole state |
@@ -386,7 +429,9 @@ already held:
 | Stop or replaced, after the bell | It rang: the row of the first line |
 | Stop or replaced, on a run that rang once and was then extended | Still `rang`: a lap that reached its bell stays a lap. `ended` as for stop, an ordinary stamp |
 
-- `kind`, `task`, `started`, `planned_ms` and `paused_ms` are the state's; `device` is the writer.
+- `kind`, `task`, `started`, `planned_ms`, `paused_ms` and `pauses` are the state's; `device` is the writer.
+  `pauses` is written only when it holds a pause; a lap stopped while paused ended when the pause
+  began, so that pause is not in it.
 - A run that did not reach its bell and had under 60000 ms of running time (`ended - started -
   paused_ms`) leaves no row, a lap as a break: a start taken back within the minute is not a
   lap of the day, not a lap on its task and not one of the four. Any other lap leaves a row,
@@ -760,7 +805,9 @@ name: it was not there to hear `gone`.
   it had run at `server_time` (from their local midnight on, if it began the day before), its
   paused time not counted, as section 7 counts a lap; `today` is true (it will end today) and
   `week` says whether its counted part lies in their current week, as the same offset reads
-  them. A screen adds `ms` to `today_ms` when `today` and to `week_ms` (and
+  them. `pieces` is the run drawn as it ran: `[from, to]` in server ms between its pauses
+  (section 6), oldest first, the last one's `to` `null` while it counts, or its `paused_at` while
+  it stands paused. A screen adds `ms` to `today_ms` when `today` and to `week_ms` (and
   the room's week) when `week`, plus the time since `server_time` while `paused` is false. `run`
   is `null` when the phase is not `work`, when the run's bell has gone (its row is coming), and
   when the member is `away`. A device that does not know `run` ignores it and shows the rows alone.
@@ -777,9 +824,9 @@ name: it was not there to hear `gone`.
   member.
 - `laps` on each member: their work laps that touch their local day so far (one that began
   before midnight included), from their session rows, oldest first, each `[started, ended]` in
-  server ms (paused time inside a lap is not cut out;
-  a lap set aside is not there). The lap in progress is not in it: it is `run`. `[]` when there is
-  none, and for a member who is `away`. At most 48; past that, the newest 48.
+  server ms, cut into its pieces between the pauses its row holds (section 6: a row without
+  `pauses` is one piece; a lap set aside is not there). The lap in progress is not in it: it is `run`. `[]` when there is
+  none, and for a member who is `away`. At most 48 pieces; past that, the newest 48.
 - `days` and `last_days` are the room's focus per local day of this week and of last week, Monday
   first, seven numbers each in ms (each member counted on their own local day, rows only, as
   `week_ms`). `last_at_ms` is the room's total last week as far as the same weekday and time of

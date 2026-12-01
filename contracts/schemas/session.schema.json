@@ -12,6 +12,7 @@
     "ended": { "type": "integer", "description": "Server-time ms: the planned end if it rang, the moment it was stopped otherwise." },
     "planned_ms": { "type": "integer", "minimum": 0 },
     "paused_ms": { "type": "integer", "minimum": 0 },
+    "pauses": { "type": "array", "maxItems": 48, "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer" } }, "description": "The run's pauses, from the timer state: where the lap stood still, each [from, to] in server ms. Written only when it holds one. For drawing only." },
     "outcome": { "enum": ["rang", "stopped", "void"], "description": "rang: minutes and a whole lap. stopped: minutes and a lap that ended early. void: not counted, the timeline only." },
     "device": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "The device that wrote the row." },
     "note": { "type": "string" }

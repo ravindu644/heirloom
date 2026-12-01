@@ -16,6 +16,7 @@
         "started": { "type": ["integer", "null"], "description": "Server-time ms. Null when idle." },
         "paused_at": { "type": ["integer", "null"], "description": "Server-time ms the pause began. Null while running." },
         "paused_ms": { "type": "integer", "minimum": 0, "description": "Total of the pauses that have ended." },
+        "pauses": { "type": "array", "maxItems": 48, "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer" } }, "description": "The pauses that have ended, oldest first, each [from, to] in server ms. For drawing only: counts take paused time from the start (protocol section 6). Missing reads as []." },
         "planned_ms": { "type": "integer", "minimum": 0, "description": "Planned length, extensions included." },
         "set_index": { "type": "integer", "minimum": 0, "maximum": 3, "description": "Which lap of the set of four: this lap, the lap this break follows, or, when idle, the lap that comes next." }
       }
