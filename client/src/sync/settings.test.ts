@@ -43,7 +43,7 @@ describe('settings', () => {
     const { s } = await one();
     assert.deepEqual(s.all.value, {
       work_ms: 25 * MIN, short_ms: 5 * MIN, long_ms: 15 * MIN, auto_break: false, auto_work: false,
-      sound: 'school', celebrate: true, day_target: 0, share_task: false, rooms_hidden: false, rest_days: 0,
+      sound: 'school', celebrate: true, day_target: 0, share_task: false, rooms_hidden: false, rest_days: 0, morning: '07:00',
     });
   });
 
@@ -59,7 +59,7 @@ describe('settings', () => {
     assert.deepEqual(log[0]!.cells!.map((c) => c.field), ['work_ms', 'auto_break', 'day_target', 'sound']);
     assert.deepEqual(d.settings.all.value, {
       work_ms: 50 * MIN, short_ms: 5 * MIN, long_ms: 15 * MIN, auto_break: true, auto_work: false,
-      sound: 'chime', celebrate: true, day_target: 8, share_task: false, rooms_hidden: false, rest_days: 0,
+      sound: 'chime', celebrate: true, day_target: 8, share_task: false, rooms_hidden: false, rest_days: 0, morning: '07:00',
     });
     // And Focus reads the same row: the next lap is fifty minutes.
     d.focus.start();
@@ -108,7 +108,7 @@ describe('settings', () => {
     d.engine.write('settings', 'current', { work_ms: 'long', auto_break: 1, sound: 7, celebrate: null, day_target: 2.5, from_a_newer_build: true });
     assert.deepEqual(s.all.value, {
       work_ms: 25 * MIN, short_ms: 5 * MIN, long_ms: 15 * MIN, auto_break: false, auto_work: false,
-      sound: 'school', celebrate: true, day_target: 0, share_task: false, rooms_hidden: false, rest_days: 0,
+      sound: 'school', celebrate: true, day_target: 0, share_task: false, rooms_hidden: false, rest_days: 0, morning: '07:00',
     });
   });
 
@@ -121,6 +121,20 @@ describe('settings', () => {
     for (const odd of ['bell', 'bowl', 'CHIME', null, 3]) {
       d.engine.write('settings', 'current', { sound: odd });
       assert.equal(s.all.value.sound, 'school', JSON.stringify(odd));
+    }
+  });
+
+  it('the morning note: 07:00 by default, a time or null (off) written and read back, anything else refused and read as 07:00', async () => {
+    const { d, s } = await one();
+    for (const morning of ['06:30', null, '23:59'] as const) {
+      assert.equal(s.set({ morning }), true);
+      assert.equal(s.all.value.morning, morning);
+    }
+    for (const bad of ['7:00', '24:00', 'dawn', 700]) assert.equal(s.set({ morning: bad as never }), false, JSON.stringify(bad));
+    assert.equal(s.all.value.morning, '23:59');
+    for (const odd of ['7:00', 'dawn', 700, false]) {
+      d.engine.write('settings', 'current', { morning: odd });
+      assert.equal(s.all.value.morning, '07:00', JSON.stringify(odd));
     }
   });
 

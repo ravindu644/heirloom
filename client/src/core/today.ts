@@ -160,6 +160,60 @@ export function roll(tasks: readonly Task[], today: string, utcOffsetMin: number
   });
 }
 
+// The `n` local days from `from` on, `from` first.
+const daysFrom = (from: string, n: number): string[] => Array.from({ length: n }, (_, i) => new Date(Date.parse(from) + i * DAY_MS).toISOString().slice(0, 10));
+
+/** The tasks as they would stand on `day` once its new day is written: what `roll` names, copied open, as a device writes it. */
+export function rolled(tasks: readonly Task[], day: string, utcOffsetMin: number): Task[] {
+  const by = new Map(tasks.map((t) => [t.id, t]));
+  for (const { id, due, copies, parent } of roll(tasks, day, utcOffsetMin)) by.set(id, { ...by.get(copies)!, id, due, parent: parent ?? null, done: null, deleted: null });
+  return [...by.values()];
+}
+
+/**
+ * A repeating task's time on the days of [from, from + n) whose row is not written yet
+ * (protocol section 12, "A repeating task's time"): the row each day's new day would write,
+ * under the id it will have, with the newest row's title and time. A day whose row is held is
+ * no entry here: the row is its own.
+ */
+export function timedAhead(tasks: readonly Task[], from: string, n: number, utcOffsetMin: number): { id: string; title: string; day: string; time: string }[] {
+  const by = new Map(tasks.map((t) => [t.id, t]));
+  // ponytail: one roll per day of the window, 14 passes over the tasks; fine for a person's list.
+  return daysFrom(from, n).flatMap((day) =>
+    roll(tasks, day, utcOffsetMin).flatMap(({ id, due, copies }) => {
+      const t = by.get(copies)!;
+      // A subtask's copy has no day, and a weekly rule's latest day may be before this one: neither is this day's row.
+      return due === day && t.time !== null ? [{ id, title: t.title, day, time: t.time }] : [];
+    }),
+  );
+}
+
+/**
+ * Every task to remind of, by day and time: each open row with a day and a time, whatever its
+ * day, subtasks too (not those of a deleted task, which are on no screen), and `timedAhead`'s
+ * days of [from, from + n).
+ */
+export function timed(tasks: readonly Task[], from: string, n: number, utcOffsetMin: number): { id: string; title: string; day: string; time: string }[] {
+  const by = new Map(tasks.map((t) => [t.id, t]));
+  const held = tasks.flatMap((t) => {
+    const shown = t.parent === null || by.get(t.parent)?.deleted === null;
+    return t.due !== null && t.time !== null && t.done === null && t.deleted === null && shown ? [{ id: t.id, title: t.title, day: t.due, time: t.time }] : [];
+  });
+  return [...held, ...timedAhead(tasks, from, n, utcOffsetMin)].sort((a, b) => (`${a.day} ${a.time} ${a.id}` < `${b.day} ${b.time} ${b.id}` ? -1 : 1));
+}
+
+/**
+ * The morning note of each day of [from, from + n) (protocol section 12, "The morning note"):
+ * Today's list on that day as if its new day were written, titles in order, and the laps still
+ * planned on it. A row not written yet has no laps. A day with nothing on it is left out.
+ */
+export function mornings(tasks: readonly Task[], from: string, n: number, utcOffsetMin: number, laps: (id: string) => number): { day: string; titles: string[]; laps: number }[] {
+  return daysFrom(from, n).flatMap((day) => {
+    const list = plan(rolled(tasks, day, utcOffsetMin), day, 0, utcOffsetMin).today;
+    return list.length ? [{ day, titles: list.map((t) => t.title), laps: plannedLeft(list.map((t) => ({ estimate: t.estimate, laps: laps(t.id) }))) }] : [];
+  });
+}
+
 const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const MIDDLE = 'V';
 

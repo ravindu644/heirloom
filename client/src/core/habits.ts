@@ -4,6 +4,7 @@
 
 import { addDays, mondayOf } from './progress.ts';
 import { asDeleted, isDay, isMoment, isTime } from './real.ts';
+import { midnight } from './stats.ts';
 import { streakWindow, weekday } from './streak.ts';
 
 /** A habit row with every field in its place: what is missing or malformed reads as its default. */
@@ -106,6 +107,33 @@ export function fillRounds(checkins: readonly CheckIn[], target: number): (Check
     rounds[empty] = c;
   }
   return rounds;
+}
+
+/** How long before its time a timed round opens: a walk at 19:45 for a 20:00 round is that round. */
+export const ROUND_EARLY_MIN = 30;
+
+// Minutes after local midnight that round `round` opens: its time less the early window, never
+// before the day began; a round past the day's times at midnight.
+function opensMin(reminds: readonly string[], round: number): number {
+  const time = reminds[round - 1];
+  if (time === undefined) return 0;
+  const [h, m] = time.split(':').map(Number);
+  return Math.max(0, h! * 60 + m! - ROUND_EARLY_MIN);
+}
+
+/**
+ * When round `round` of `day` opens (section 14, Rounds): `ROUND_EARLY_MIN` before its time on
+ * that local day but not before the day's midnight, or at midnight for a round past the day's
+ * times. A round is not ticked before it opens: a 20:00 round ticked at 01:13 would say it was done then.
+ */
+export const opensAt = (reminds: readonly string[], round: number, day: string, utcOffsetMin: number): number =>
+  midnight(day, utcOffsetMin) + opensMin(reminds, round) * 60000;
+
+/** The local time round `round` opens, `19:30` for a 20:00 round, or null for a round with no time (open all day). */
+export function opensTime(reminds: readonly string[], round: number): string | null {
+  if (reminds[round - 1] === undefined) return null;
+  const min = opensMin(reminds, round);
+  return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 }
 
 /**

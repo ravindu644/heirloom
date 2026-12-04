@@ -16,7 +16,7 @@ import type { Race, Session, Stats } from './stats.ts';
 import { streak } from './streak.ts';
 import type { Streak } from './streak.ts';
 import { IDLE, act, view } from './timer.ts';
-import { asTask, dayAfter, keyBetween, nextTask, plan, quickAdd, roll, squares } from './today.ts';
+import { asTask, dayAfter, keyBetween, mornings, nextTask, plan, quickAdd, roll, squares, timed } from './today.ts';
 import type { Repeat, RowCopy } from './today.ts';
 import type { TimerAction, TimerState } from './timer.ts';
 
@@ -159,7 +159,21 @@ const today: {
   roll: { name: string; today: string; utc_offset_min: number; running: string | null; tasks: ({ id: string } & Record<string, unknown>)[]; expect: { writes: RowCopy[]; today: string[]; upcoming?: string[] } }[];
   order: { between: [string | null, string | null][]; inserts: { name: string; at: (number | 'end')[] }[] };
   squares: { name: string; task: string; now: number; state: TimerState; sessions: Session[]; expect: { laps: number; squares: number[] } }[];
+  remind: {
+    name: string; today: string; utc_offset_min: number; days: number; tasks: ({ id: string } & Record<string, unknown>)[]; laps: Record<string, number>;
+    expect: { timed: { id: string; day: string; time: string; title: string }[]; mornings: { day: string; titles: string[]; laps: number }[] };
+  }[];
 } = load('today.json');
+
+describe('today.json remind', () => {
+  for (const c of today.remind) {
+    it(c.name, () => {
+      const tasks = c.tasks.map((row) => asTask(row.id, row)!);
+      assert.deepEqual(timed(tasks, c.today, c.days, c.utc_offset_min), c.expect.timed);
+      assert.deepEqual(mornings(tasks, c.today, c.days, c.utc_offset_min, (id) => c.laps[id] ?? 0), c.expect.mornings);
+    });
+  }
+});
 
 describe('today.json quick_add', () => {
   for (const c of today.quick_add) {

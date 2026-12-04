@@ -9,6 +9,7 @@ import { eventStamp } from '../core/hlc.ts';
 import { GONE } from '../core/real.ts';
 import type { Write } from '../store/store.ts';
 import { T0 } from './fakes.ts';
+import { createHabits } from './habits.ts';
 import { MIN, OFFSET, world } from './world.ts';
 
 const HOUR = 60 * MIN;
@@ -49,20 +50,107 @@ describe('rounds', () => {
   const filled = (d: Device, id: string) => view(d, id).today.rounds.map((r) => r.checkin !== null);
 
   it('a round can be skipped: 12:00 ticked before 08:00 fills round 2 and leaves round 1, and its reminder, for later', async () => {
-    const { d, h, id } = await three();
+    const { w, d, h, id } = await three();
+    w.time.advance(2 * HOUR);
     const noon = h.checkIn(id, 2)!;
     assert.deepEqual(view(d, id).today.rounds, [
-      { round: 1, at: null, checkin: null },
-      { round: 2, at: T0, checkin: noon },
-      { round: 3, at: null, checkin: null },
+      { round: 1, at: null, checkin: null, opens: '07:30', open: true },
+      { round: 2, at: T0 + 2 * HOUR, checkin: noon, opens: '11:30', open: true },
+      { round: 3, at: null, checkin: null, opens: '15:30', open: false },
     ]);
-    assert.deepEqual([view(d, id).today.count, view(d, id).today.at], [1, [T0]]);
+    assert.deepEqual([view(d, id).today.count, view(d, id).today.at], [1, [T0 + 2 * HOUR]]);
     // The 08:00 reminder is shown while round 1 is empty; 12:00's is not.
     assert.deepEqual(view(d, id).reminds.filter((_, k) => view(d, id).today.rounds[k]!.checkin === null), ['08:00', '16:00']);
     // Round 2 again is no second row; a round that is not one of the day's is a plain check-in, into the lowest empty round.
     assert.equal(h.checkIn(id, 2), null);
     h.checkIn(id, 7);
     assert.deepEqual([filled(d, id), rows(d).length], [[true, true, false], 2]);
+  });
+
+  // The user ticked a 20:00 round at 01:13 and it said "done at 01:13" (section 14, Rounds).
+  async function evening() {
+    const all = await one();
+    const id = all.h.add('Walk', EVERY_DAY, 2)!;
+    all.h.edit(id, { reminds: ['20:00'] });
+    // 01:13 on Wednesday the 25th.
+    all.w.time.advance(at('2026-11-25', 1, 13) - T0);
+    return { ...all, id };
+  }
+
+  it('a 20:00 round is shown and closed at 01:13: ticking it, or a check-in that would fill it, writes nothing', async () => {
+    const { d, h, id } = await evening();
+    assert.deepEqual(view(d, id).today.rounds[0], { round: 1, at: null, checkin: null, opens: '19:30', open: false });
+    const before = d.engine.cells().length;
+    assert.equal(h.checkIn(id, 1), null);
+    assert.equal(h.checkIn(id), null);
+    assert.equal(d.engine.cells().length, before);
+  });
+
+  it('a 20:00 round opens 30 minutes early, at 19:30 to the minute, by itself, with nobody reloading', async () => {
+    const { w, d, h, id } = await evening();
+    let seen = false;
+    const stop = h.list.subscribe((list) => (seen = list.find((x) => x.id === id)!.today.rounds[0]!.open));
+    w.time.advance(at('2026-11-25', 19, 29) - d.engine.now());
+    assert.equal(seen, false);
+    assert.equal(h.checkIn(id, 1), null);
+    w.time.advance(MIN);
+    assert.equal(seen, true);
+    stop();
+    const row = h.checkIn(id, 1)!;
+    assert.equal(view(d, id).today.rounds[0]!.at, at('2026-11-25', 19, 30));
+    assert.ok(row);
+  });
+
+  it('the server offset measured again while the wait runs: a timer that comes due while now() still reads early waits out the rest, and the round opens', async () => {
+    const { w, d, id } = await evening();
+    // The same engine, its now() moved by hand as a welcome moves it.
+    let skew = 0;
+    const engine = Object.create(d.engine, { now: { value: () => d.engine.now() - skew } }) as typeof d.engine;
+    const h = createHabits(engine, { utcOffsetMin: () => OFFSET, id: () => 'x', schedule: w.time.schedule });
+    const open = () => h.list.value.find((x) => x.id === id)!.today.rounds[0]!.open;
+    assert.equal(open(), false);
+    skew = 5000;
+    w.time.advance(at('2026-11-25', 19, 30) - d.engine.now());
+    assert.equal(open(), false, 'now() reads 19:29:55');
+    w.time.advance(5000);
+    assert.equal(open(), true);
+    h.close();
+  });
+
+  it('a 00:10 round opens at midnight, never the day before', async () => {
+    const { w, d, h } = await one();
+    const id = h.add('Lock the door', EVERY_DAY, 1)!;
+    h.edit(id, { reminds: ['00:10'] });
+    w.time.advance(at('2026-11-24', 23, 59) - d.engine.now());
+    assert.deepEqual(view(d, id).today.rounds[0], { round: 1, at: null, checkin: null, opens: '00:00', open: true });
+    w.time.advance(MIN);
+    assert.equal(h.day.value, '2026-11-25');
+    assert.deepEqual(view(d, id).today.rounds[0], { round: 1, at: null, checkin: null, opens: '00:00', open: true });
+    assert.ok(h.checkIn(id, 1));
+  });
+
+  it('a device that slept past 20:00, its timer not run, has the round open as soon as it wakes', async () => {
+    const { w, d, h, id } = await evening();
+    w.time.jump(at('2026-11-25', 21) - d.engine.now());
+    h.wake();
+    assert.equal(view(d, id).today.rounds[0]!.open, true);
+    assert.ok(h.checkIn(id, 1));
+  });
+
+  it('a round past the day\'s times has no time and is open all day', async () => {
+    const { d, h, id } = await evening();
+    assert.deepEqual(view(d, id).today.rounds[1], { round: 2, at: null, checkin: null, opens: null, open: true });
+    assert.ok(h.checkIn(id, 2));
+    assert.deepEqual(view(d, id).today.count, 1);
+  });
+
+  it('a check-in held from before its round opened (an older build, another device) is read as it is, and can be taken back', async () => {
+    const { d, h, id } = await evening();
+    d.engine.write('checkin', 'early', { habit: id, day: '2026-11-25', at: d.engine.now(), round: 1 });
+    assert.deepEqual(view(d, id).today.rounds[0], { round: 1, at: d.engine.now(), checkin: 'early', opens: '19:30', open: false });
+    assert.equal(view(d, id).today.count, 1);
+    assert.deepEqual(h.takeBack(id, 1), ['early']);
+    assert.equal(view(d, id).today.count, 0);
   });
 
   it('two devices tick round 2 offline: two rows, and the round counts once', async () => {
@@ -168,7 +256,7 @@ describe('checking in', () => {
     assert.deepEqual(rows(d), [{ id: row, habit: id, day: TODAY, at: T0 }]);
     assert.equal(log.length, 1);
     assert.deepEqual(log[0]!.cells!.map((c) => c.field), ['habit', 'day', 'at']);
-    assert.deepEqual(view(d, id).today, { day: TODAY, planned: true, count: 1, done: true, at: [T0], rounds: [{ round: 1, at: T0, checkin: row }] });
+    assert.deepEqual(view(d, id).today, { day: TODAY, planned: true, count: 1, done: true, at: [T0], rounds: [{ round: 1, at: T0, checkin: row, opens: null, open: true }] });
     // Not one cell of the habit itself was touched: a check-in never changes a number.
     assert.equal(log[0]!.cells!.every((c) => c.dataset === 'checkin'), true);
   });
@@ -289,7 +377,7 @@ describe('a habit\'s days', () => {
     // A Monday habit, tapped today, a Tuesday: shown on today, and not one of today's planned habits.
     const mondays = h.add('Plan the week', 1, 1)!;
     const tapped = h.checkIn(mondays);
-    assert.deepEqual(view(d, mondays).today, { day: TODAY, planned: false, count: 1, done: true, at: [d.engine.now()], rounds: [{ round: 1, at: d.engine.now(), checkin: tapped }] });
+    assert.deepEqual(view(d, mondays).today, { day: TODAY, planned: false, count: 1, done: true, at: [d.engine.now()], rounds: [{ round: 1, at: d.engine.now(), checkin: tapped, opens: null, open: true }] });
     assert.equal(view(d, mondays).streak, 0);
     assert.deepEqual(h.today.value, { done: 0, planned: 1 });
   });
@@ -388,7 +476,7 @@ describe('a habit\'s days', () => {
     const habit = view(d, id);
     assert.deepEqual(habit.record, []);
     assert.deepEqual([habit.streak, habit.kept, habit.of, habit.missed], [0, 0, 0, false]);
-    assert.deepEqual(habit.today, { day: TODAY, planned: true, count: 0, done: false, at: [], rounds: [{ round: 1, at: null, checkin: null }] });
+    assert.deepEqual(habit.today, { day: TODAY, planned: true, count: 0, done: false, at: [], rounds: [{ round: 1, at: null, checkin: null, opens: null, open: true }] });
   });
 
   it('at local midnight today rolls over with nobody tapping: the count starts again and yesterday is in the record', async () => {
@@ -622,6 +710,9 @@ describe('the list', () => {
     assert.deepEqual(due(), ['06:00', '22:00']);
     d.habits.checkIn(id);
     assert.deepEqual([view(d, id).today.count, due()], [1, ['22:00']]);
+    // The next one would fill the 22:00 round, which has not come at 10:00.
+    assert.equal(d.habits.checkIn(id), null);
+    w.time.advance(12 * HOUR);
     d.habits.checkIn(id);
     assert.deepEqual([view(d, id).today.count, due()], [2, []]);
     d.habits.takeBack(id, 2);

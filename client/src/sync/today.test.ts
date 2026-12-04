@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { effect } from '@preact/signals-core';
 import { stampCounter, stampMs } from '../core/hlc.ts';
 import { GONE, isMoment } from '../core/real.ts';
 import type { Write } from '../store/store.ts';
@@ -297,7 +298,7 @@ describe('the lists', () => {
     const everywhere = () => [d.today.list, d.today.later, d.today.upcoming, d.today.done, d.today.deleted].flatMap((list) => titles(list.value));
     assert.deepEqual(everywhere(), []);
     assert.equal(d.today.next.value, null);
-    assert.deepEqual(d.today.timed.value, []);
+    assert.deepEqual(d.today.timed(14), []);
     assert.equal(d.today.figures().left_laps, 0);
     // Not after thirty days either, nor after a restart: it does not come back by waiting.
     w.time.advance(31 * DAY);
@@ -858,7 +859,8 @@ describe('repeating tasks', () => {
       id: next, project: null, title: 'read', notes: 'K&R', estimate: 2, repeat: { every: 'day' }, when: 'after dinner', time: '18:00', work_ms: 60 * MIN, short_ms: null, long_ms: 30 * MIN, order: 'V', due: TOMORROW,
     });
     assert.deepEqual(d.today.list.value.map((t) => [t.id, t.laps]), [[next, 0]]);
-    assert.deepEqual(d.today.timed.value, [{ id: next, title: 'read', day: TOMORROW, time: '18:00' }]);
+    // Today is the 25th now; the window of one day holds that day's row, the one the new day wrote.
+    assert.deepEqual(d.today.timed(1), [{ id: next, title: 'read', day: TOMORROW, time: '18:00' }]);
     assert.deepEqual(d.today.list.value[0]?.lengths, { work_ms: 60 * MIN, short_ms: null, long_ms: 30 * MIN });
   });
 
@@ -1764,10 +1766,10 @@ describe('a task\'s time', () => {
     await d.engine.saved();
     assert.equal(log.length, 1);
     assert.deepEqual(log[0]!.cells!.map((c) => [c.field, c.value]), [['due', null], ['time', null]]);
-    assert.deepEqual(d.today.timed.value, []);
+    assert.deepEqual(d.today.timed(14), []);
     d.today.edit(id, { due: TOMORROW });
     assert.equal(d.today.upcoming.value[0]?.time, null);
-    assert.deepEqual(d.today.timed.value, []);
+    assert.deepEqual(d.today.timed(14), []);
     // Moving the day keeps the time; only clearing it lets the time go.
     d.today.edit(id, { time: '15:30' });
     d.today.edit(id, { due: '2026-11-30' });
@@ -1795,7 +1797,7 @@ describe('a task\'s time', () => {
     d.receive([{ stamp: `2026-11-24T04:31:10.000Z-0000-c3d4e5f607182930`, dataset: 'task', row: id, field: 'time', value: '15:30' }]);
     assert.equal(row(d, id)?.time, '15:30');
     assert.equal(next(d)?.time, null);
-    assert.deepEqual(d.today.timed.value, []);
+    assert.deepEqual(d.today.timed(14), []);
     d.today.edit(id, { due: TOMORROW });
     assert.equal(d.today.upcoming.value[0]?.time, '15:30');
   });
@@ -1808,7 +1810,7 @@ describe('a task\'s time', () => {
     for (const odd of ['25:00', 'teatime', 1530, { h: 15 }]) {
       d.engine.write('task', id, { time: odd });
       assert.equal(next(d)?.time, null, JSON.stringify(odd));
-      assert.deepEqual(d.today.timed.value, []);
+      assert.deepEqual(d.today.timed(14), []);
       await d.engine.saved();
       assert.deepEqual(d.wire().sent.at(-1)!.cells.map((c) => [c.field, c.value]), [['time', odd]], 'sent on as it is');
       await d.settle();
@@ -1835,7 +1837,7 @@ describe('a task\'s time', () => {
       else (a.receive(fromB), b.receive(fromA));
       for (const d of [a, b]) assert.deepEqual([row(d, id)?.due, row(d, id)?.time], ['2026-11-26', '18:00'], `${order}, on ${d.name}`);
       assert.deepEqual(w.sorted(a.engine), w.sorted(b.engine));
-      assert.deepEqual(a.today.timed.value, [{ id, title: 'call the bank', day: '2026-11-26', time: '18:00' }]);
+      assert.deepEqual(a.today.timed(14), [{ id, title: 'call the bank', day: '2026-11-26', time: '18:00' }]);
     }
   });
 
@@ -1860,7 +1862,7 @@ describe('what the phone reminds of', () => {
   it('timed is every open task with a day and a time, subtasks too, by day and time; done, deleted and dayless ones are not in it', async () => {
     const w = world();
     const d = await w.device('a');
-    assert.deepEqual(d.today.timed.value, []);
+    assert.deepEqual(d.today.timed(14), []);
     const bank = d.today.add('call the bank')!;
     const read = d.today.add('read')!;
     const page = d.today.addSubtask(read, 'page 40')!;
@@ -1868,12 +1870,12 @@ describe('what the phone reminds of', () => {
     d.today.edit(bank, { time: '15:30' });
     d.today.edit(read, { due: TOMORROW, time: '07:00' });
     d.today.edit(page, { time: '09:00' });
-    assert.deepEqual(d.today.timed.value, [
+    assert.deepEqual(d.today.timed(14), [
       { id: page, title: 'page 40', day: TODAY, time: '09:00' },
       { id: bank, title: 'call the bank', day: TODAY, time: '15:30' },
       { id: read, title: 'read', day: TOMORROW, time: '07:00' },
     ]);
-    const ids = () => d.today.timed.value.map((t) => t.id);
+    const ids = () => d.today.timed(14).map((t) => t.id);
     d.today.setDone(bank, true);
     assert.deepEqual(ids(), [page, read]);
     d.today.setDone(bank, false);
@@ -1892,19 +1894,101 @@ describe('what the phone reminds of', () => {
     assert.deepEqual(ids(), [page, bank, read]);
   });
 
-  it('timed changes when a task does, and not with the clock: a lap running does not hand the phone a new list every few seconds', async () => {
+  it('timed and mornings change when a task does, and not with the clock: a lap running does not hand the phone a new list every few seconds', async () => {
     const w = world();
     const d = await w.device('a');
     const id = d.today.add('call the bank')!;
     d.today.edit(id, { time: '15:30' });
-    const before = d.today.timed.value;
+    let runs = 0;
+    const stop = effect(() => {
+      d.today.timed(14);
+      d.today.mornings(14);
+      runs++;
+    });
     d.focus.start(id);
     void d.today.list.value;
     w.time.advance(5 * MIN);
     void d.today.list.value;
-    assert.equal(d.today.timed.value, before);
+    assert.equal(runs, 1);
     d.today.edit(id, { time: '16:00' });
-    assert.notEqual(d.today.timed.value, before);
+    assert.equal(runs, 2);
+    stop();
+  });
+
+  // A daily task with a time, set today, and the app not opened again: the phone holds every day's reminder ahead.
+  async function dailyAt(w: ReturnType<typeof world>) {
+    const d = await w.device('a');
+    const id = d.today.add('read ~2')!;
+    d.today.edit(id, { repeat: { every: 'day' }, time: '18:00' });
+    return { d, id };
+  }
+  const dayOf = (i: number) => new Date(Date.parse(TODAY) + i * DAY).toISOString().slice(0, 10);
+  const rowOf = (id: string, day: string) => `${id}-${day.replaceAll('-', '')}`;
+
+  it('a repeating task\'s time is on every day of the window, under the id that day\'s row will have; the row once written is the same entry, not a second', async () => {
+    const w = world();
+    const { d, id } = await dailyAt(w);
+    const want = (from: number) => Array.from({ length: 14 }, (_, i) => dayOf(from + i));
+    const planned = d.today.timed(14);
+    assert.deepEqual(planned, want(0).map((day, i) => ({ id: i === 0 ? id : rowOf(id, day), title: 'read', day, time: '18:00' })));
+    // Two days on, the new day has written that day's row: what was planned for it is what is
+    // there now, one entry, and the window runs two days further.
+    w.time.advance(2 * DAY);
+    assert.ok(row(d, rowOf(id, dayOf(2))), 'the new day wrote the row');
+    const now = d.today.timed(14).filter((t) => t.day >= dayOf(2));
+    assert.deepEqual(now.slice(0, 12), planned.slice(2));
+    assert.deepEqual(now.map((t) => t.day), want(2));
+  });
+
+  it('done or deleted on its day, that day reminds no more; the days after still do', async () => {
+    const w = world();
+    const { d, id } = await dailyAt(w);
+    d.today.setDone(id, true);
+    assert.deepEqual(d.today.timed(3).map((t) => t.day), [dayOf(1), dayOf(2)]);
+    d.today.setDone(id, false);
+    d.today.edit(id, { title: 'read K&R' });
+    assert.deepEqual(d.today.timed(2).map((t) => t.title), ['read K&R', 'read K&R'], 'the newest row\'s title');
+  });
+
+  it('a weekly rule reminds on its own days only', async () => {
+    const w = world();
+    const d = await w.device('a');
+    const id = d.today.add('laundry')!;
+    // Thursday and Sunday: bits 3 and 6. Today is a Tuesday.
+    d.today.edit(id, { repeat: { every: 'week', days: (1 << 3) | (1 << 6) }, time: '09:00' });
+    assert.deepEqual(d.today.timed(14).map((t) => [t.id, t.day]), [
+      [id, TODAY],
+      ...['2026-11-26', '2026-11-29', '2026-12-03', '2026-12-06'].map((day) => [rowOf(id, day), day]),
+    ]);
+  });
+
+  it('a series ended, by its newest row deleted or its repeat set to none, reminds of nothing ahead', async () => {
+    const w = world();
+    const { d, id } = await dailyAt(w);
+    d.today.remove(id);
+    assert.deepEqual(d.today.timed(14), []);
+    d.today.restore(id);
+    assert.equal(d.today.timed(14).length, 14);
+    d.today.edit(id, { repeat: null });
+    assert.deepEqual(d.today.timed(14), [{ id, title: 'read', day: TODAY, time: '18:00' }]);
+    // With no time, a series reminds of nothing either.
+    d.today.edit(id, { repeat: { every: 'day' }, time: null });
+    assert.deepEqual(d.today.timed(14), []);
+  });
+
+  it('the morning note: tomorrow lists the repeating task at 0 laps and an overdue one-off carried with its laps left; a day with nothing says nothing', async () => {
+    const w = world();
+    const { d, id } = await dailyAt(w);
+    const essay = d.today.add('essay ~3')!;
+    lap(d, 's1', id, T0 - 2 * LAP);
+    lap(d, 's2', essay, T0 - LAP);
+    assert.deepEqual(d.today.mornings(2), [
+      { day: TODAY, titles: ['read', 'essay'], laps: 1 + 2 },
+      { day: TOMORROW, titles: ['read', 'essay'], laps: 2 + 2 },
+    ]);
+    d.today.setDone(essay, true);
+    d.today.remove(id);
+    assert.deepEqual(d.today.mornings(14), []);
   });
 });
 
@@ -2187,7 +2271,7 @@ describe('moving', () => {
     assert.deepEqual(d.today.upcoming.value, []);
     const moved = d.today.list.value[1]!;
     assert.deepEqual([moved.due, moved.time], [TODAY, '15:30']);
-    assert.deepEqual(d.today.timed.value, [{ id: later, title: 'thesis outline', day: TODAY, time: '15:30' }]);
+    assert.deepEqual(d.today.timed(14), [{ id: later, title: 'thesis outline', day: TODAY, time: '15:30' }]);
     // Undo: the day and the place it had, in one write, and nothing else.
     log.length = 0;
     d.today.moveBack(later, was!);

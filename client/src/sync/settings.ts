@@ -8,6 +8,7 @@ import { stampDevice } from '../core/hlc.ts';
 import { keysKept, lapMarks, taskMarks } from '../core/marks.ts';
 import type { Mark } from '../core/marks.ts';
 import { localDay, stats } from '../core/stats.ts';
+import { isTime } from '../core/real.ts';
 import { pinnedDays } from '../core/streak.ts';
 import { asTask } from '../core/today.ts';
 import { LAP_MAX_MS, createCounts, lapLengths } from './counts.ts';
@@ -38,6 +39,8 @@ export interface SettingsView {
   rooms_hidden: boolean;
   /** Weekdays pinned as rest for the focus streak, bit 0 Monday to bit 6 Sunday; at most two read back, 0 for none. */
   rest_days: number;
+  /** When the morning note comes, `07:00`, local and 24 hour; null for none. Anything else held reads as `07:00`. */
+  morning: string | null;
 }
 
 /** Light or dark, or as the system has it. Per device, like `ringHere`. */
@@ -100,6 +103,7 @@ const fits: Record<keyof SettingsView, (v: unknown) => boolean> = {
   share_task: (v) => typeof v === 'boolean',
   rooms_hidden: (v) => typeof v === 'boolean',
   rest_days: (v) => whole(v, 0, 127),
+  morning: (v) => v === null || isTime(v),
 };
 
 /** `close()` stops watching for marks. */
@@ -120,6 +124,7 @@ export function createSettings(engine: Engine, env: SettingsEnv): Settings & { c
       share_task: flag('share_task', false),
       rooms_hidden: flag('rooms_hidden', false),
       rest_days: pinnedDays(held?.rest_days),
+      morning: fits.morning(held?.morning) ? (held!.morning as string | null) : '07:00',
     };
   });
 

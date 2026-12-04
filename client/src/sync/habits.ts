@@ -2,9 +2,9 @@
 // lane could build to it at the same time; the core lane fills in createHabits.
 // Rules: contracts/protocol.md section 14, and section 8 for the streak.
 
-import { batch, computed } from '@preact/signals-core';
+import { batch, computed, effect, signal, untracked } from '@preact/signals-core';
 import type { ReadonlySignal } from '@preact/signals-core';
-import { asCheckIn, asDays, asHabit, asRemind, asReminds, asTarget, fillRounds, habitDays, weekAgainst } from '../core/habits.ts';
+import { asCheckIn, asDays, asHabit, asRemind, asReminds, asTarget, fillRounds, habitDays, opensAt, opensTime, weekAgainst } from '../core/habits.ts';
 import type { CheckIn, Habit, HabitDay } from '../core/habits.ts';
 import { stampMs } from '../core/hlc.ts';
 import { newer } from '../core/merge.ts';
@@ -36,8 +36,12 @@ export interface HabitView {
    * Today: its filled rounds (`count`, never over `target`) and whether it is planned and done.
    * `rounds` is 1 to `target`, each with the check-in filling it and when, or nulls while empty.
    * `at`: when each filled round was done, oldest first, one per `count`.
+   * `opens`: the local time the round opens, `19:30` for a 20:00 round (30 minutes early, never
+   * before midnight: `00:00` for a 00:10 one), or null for a round past the day's times. The
+   * round's own time is `reminds[round - 1]`. `open`: the round can be ticked now; it turns open
+   * at `opens` by itself. A held check-in fills its round whether it is open or not.
    */
-  today: HabitDay & { at: number[]; rounds: { round: number; at: number | null; checkin: string | null }[] };
+  today: HabitDay & { at: number[]; rounds: { round: number; at: number | null; checkin: string | null; opens: string | null; open: boolean }[] };
   /** This week, Monday first. Days after today have count 0 and are not done. */
   week: HabitDay[];
   /** From the first check-in to today, oldest first, for the small heatmap. Empty before any. */
@@ -83,7 +87,8 @@ export interface Habits {
   /**
    * One check-in for today: one row, never a number changed. `round` (1 to `target`) ticks that
    * one of the day's times; without it the check-in fills the lowest round still empty. Returns
-   * the row's id, or null for a habit that is gone or a round already filled today.
+   * the row's id, or null for a habit that is gone, a round already filled today, or a round
+   * not open yet (one without a round whose lowest empty round is not open included).
    */
   checkIn(id: string, round?: number): string | null;
   /** Takes back round `round` of today: sets `deleted` on every live check-in filling it, removing no row. Returns their ids. */
@@ -163,14 +168,46 @@ export function createHabits(engine: Engine, env: HabitsEnv): Habits & { close()
     return ms.length ? localDay(Math.min(...ms), env.utcOffsetMin()) : undefined;
   }
 
+  // A round opens at its time (section 14, Rounds), so what is open moves with the clock: the
+  // lists are worked out again at the next opening of today, and on wake (a sleeping device's
+  // timer comes late). Nothing else here does.
+  const opening = signal(0);
+  const nextOpening = computed(() => {
+    void opening.value;
+    const today = clock.day.value;
+    const now = engine.now();
+    const times = [...habits.value.values()].flatMap((habit) => reminds(habit).map((_, i) => opensAt(reminds(habit), i + 1, today, env.utcOffsetMin())));
+    return Math.min(Infinity, ...times.filter((ms) => ms > now));
+  });
+  let cancelOpening = () => {};
+  // engine.now() carries the server's offset, measured again at every welcome: a timer that
+  // comes due while it still reads early waits out the rest, else nothing changes, nothing
+  // re-arms it, and the round stays shut.
+  function arm(next: number) {
+    cancelOpening();
+    cancelOpening = next === Infinity ? () => {} : env.schedule(() => (engine.now() < next ? arm(next) : void opening.value++), next - engine.now());
+  }
+  const stopOpening = effect(() => {
+    const next = nextOpening.value;
+    untracked(() => arm(next));
+  });
+  const isOpen = (habit: Habit, round: number, day: string) => opensAt(reminds(habit), round, day, env.utcOffsetMin()) <= engine.now();
+
   const model = computed(() => {
     const today = clock.day.value;
+    void opening.value;
     const now = engine.now();
     const show = (habit: Habit): HabitView => {
       // A day's count is its filled rounds: a check-in past the target, or a second for the same round, adds nothing.
       const counts = new Map([...(checkins.value.lists.get(habit.id) ?? none).keys()].map((day) => [day, roundsOf(habit, day).filter(Boolean).length]));
       const days = habitDays(habit, counts, today, made(habit.id));
-      const rounds = roundsOf(habit, today).map((checkin, i) => ({ round: i + 1, at: checkin?.at ?? null, checkin: checkin?.id ?? null }));
+      const rounds = roundsOf(habit, today).map((checkin, i) => ({
+        round: i + 1,
+        at: checkin?.at ?? null,
+        checkin: checkin?.id ?? null,
+        opens: opensTime(reminds(habit), i + 1),
+        open: isOpen(habit, i + 1, today),
+      }));
       return {
         id: habit.id,
         title: habit.title,
@@ -259,11 +296,18 @@ export function createHabits(engine: Engine, env: HabitsEnv): Habits & { close()
       const held = habit(id);
       if (!held || held.deleted !== null) return null;
       const ticked = asTarget(round) !== null && round! <= held.target ? round! : undefined;
-      if (ticked !== undefined && roundsOf(held, clock.now())[ticked - 1]) return null;
+      const day = clock.now();
+      if (ticked !== undefined && roundsOf(held, day)[ticked - 1]) return null;
+      // The choke point for a stray tap or a screen drawn before the round opened. Without a
+      // round it would fill the lowest empty one, so that one must be open; all full, it fills
+      // nothing. Once the day's last time has come every round is open, and the check-ins are not read.
+      const last = reminds(held).length;
+      const fills = ticked ?? (last && !isOpen(held, last, day) ? roundsOf(held, day).indexOf(null) + 1 : 0);
+      if (fills > 0 && !isOpen(held, fills, day)) return null;
       // Its own row, under an id of its own: two devices that tap at once make two, and both count
       // (two for one round fill it once).
       const row = env.id();
-      engine.write('checkin', row, { habit: id, day: clock.now(), at: engine.now(), ...(ticked !== undefined && { round: ticked }) });
+      engine.write('checkin', row, { habit: id, day, at: engine.now(), ...(ticked !== undefined && { round: ticked }) });
       return row;
     },
 
@@ -312,8 +356,15 @@ export function createHabits(engine: Engine, env: HabitsEnv): Habits & { close()
     },
 
     day: clock.day,
-    wake: clock.wake,
-    close: clock.close,
+    wake() {
+      clock.wake();
+      opening.value++;
+    },
+    close() {
+      stopOpening();
+      cancelOpening();
+      clock.close();
+    },
     recomputed: () => passes,
   };
 }

@@ -7,7 +7,7 @@ import type { ReadonlySignal } from '@preact/signals-core';
 import { midnight } from '../core/stats.ts';
 import { GONE, isDay, isLength, isTime } from '../core/real.ts';
 import { view } from '../core/timer.ts';
-import { ESTIMATE_MAX, asRepeat, asTask, byOrder, keyBetween, moveKeys, plan, plannedLeft, plannedLeftMs, quickAdd, roll, squares, upNext } from '../core/today.ts';
+import { ESTIMATE_MAX, asRepeat, asTask, byOrder, keyBetween, mornings, moveKeys, plan, plannedLeft, plannedLeftMs, quickAdd, roll, squares, timed, upNext } from '../core/today.ts';
 import type { Repeat, RowCopy, Task } from '../core/today.ts';
 import { LAP_MAX_MS, createCounts, lapLengths } from './counts.ts';
 import { createDay } from './day.ts';
@@ -125,11 +125,19 @@ export interface Today {
   readonly deleted: ReadonlySignal<TaskView[]>;
   readonly projects: ReadonlySignal<ProjectView[]>;
   /**
-   * Every task to remind of, for the phone: open, not deleted, with a day and a time on it,
-   * subtasks too (but not those of a deleted task, which are on no screen). By day and time.
-   * It changes only when a task does, not with the clock.
+   * Every task to remind of, for the phone, by day and time: each open, not deleted one with a
+   * day and a time on it, subtasks too (but not those of a deleted task, which are on no screen),
+   * and each repeating series' time on the days of [today, today + days) its row is not written
+   * yet, under the id that row will have. Reads signals, so an effect that calls it follows the
+   * tasks and the day; not the clock.
    */
-  readonly timed: ReadonlySignal<readonly { id: string; title: string; day: string; time: string }[]>;
+  timed(days: number): { id: string; title: string; day: string; time: string }[];
+  /**
+   * The morning note of each day of [today, today + days): Today's list as it will be that day,
+   * its titles in order and the laps still planned on it. Days with no task are left out. Reads
+   * signals like `timed`.
+   */
+  mornings(days: number): { day: string; titles: string[]; laps: number }[];
   /** Worked out at the engine's now, the lap in progress included. Call it on every tick. */
   figures(): DayFigures;
   /** Looks at the clock now: after the device slept, `day` and the lists are right as soon as this returns. */
@@ -252,15 +260,12 @@ export function createToday(engine: Engine, env: TodayEnv): Today & { close(): v
     return tasks;
   });
 
-  const timed = computed(() => {
-    const tasks = held.value;
-    return [...tasks.values()]
-      .flatMap((t) => {
-        // A subtask shows inside its parent only: with the parent deleted or not there, it is on no screen.
-        const shown = t.parent === null || tasks.get(t.parent)?.deleted === null;
-        return t.due !== null && t.time !== null && t.done === null && t.deleted === null && shown ? [{ id: t.id, title: t.title, day: t.due, time: t.time }] : [];
-      })
-      .sort((a, b) => (`${a.day} ${a.time} ${a.id}` < `${b.day} ${b.time} ${b.id}` ? -1 : 1));
+  // Each task's laps, rang or stopped, as its row counts them: for the morning note, which does
+  // not move with the lap in progress.
+  const lapsOf = computed(() => {
+    const laps = new Map<string, number>();
+    for (const s of counts.sessions.value) if (s.kind === 'work' && s.task !== null && s.outcome !== 'void') laps.set(s.task, (laps.get(s.task) ?? 0) + 1);
+    return laps;
   });
 
   const model = computed(() => {
@@ -381,7 +386,13 @@ export function createToday(engine: Engine, env: TodayEnv): Today & { close(): v
     done: computed(() => model.value.done),
     deleted: computed(() => model.value.deleted),
     projects: computed(() => model.value.projects),
-    timed,
+
+    timed: (days) => timed([...held.value.values()], day.value, days, env.utcOffsetMin()),
+
+    mornings(days) {
+      const laps = lapsOf.value;
+      return mornings([...held.value.values()], day.value, days, env.utcOffsetMin(), (id) => laps.get(id) ?? 0);
+    },
 
     figures() {
       const { left, todays } = model.value;
