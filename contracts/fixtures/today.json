@@ -2059,5 +2059,313 @@
     ]
    }
   }
+ ],
+ "remind": [
+  {
+   "name": "a daily task with a time, the app not opened again: a reminder each day under that day's row id, and each morning names it fresh",
+   "today": "2026-12-05",
+   "utc_offset_min": 0,
+   "days": 3,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-05",
+     "repeat": {
+      "every": "day"
+     },
+     "time": "09:00",
+     "estimate": 4,
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "laps": {
+    "task-read": 1
+   },
+   "expect": {
+    "timed": [
+     {
+      "id": "task-read",
+      "day": "2026-12-05",
+      "time": "09:00",
+      "title": "Read"
+     },
+     {
+      "id": "task-read-20261206",
+      "day": "2026-12-06",
+      "time": "09:00",
+      "title": "Read"
+     },
+     {
+      "id": "task-read-20261207",
+      "day": "2026-12-07",
+      "time": "09:00",
+      "title": "Read"
+     }
+    ],
+    "mornings": [
+     {
+      "day": "2026-12-05",
+      "titles": [
+       "Read"
+      ],
+      "laps": 3
+     },
+     {
+      "day": "2026-12-06",
+      "titles": [
+       "Read"
+      ],
+      "laps": 4
+     },
+     {
+      "day": "2026-12-07",
+      "titles": [
+       "Read"
+      ],
+      "laps": 4
+     }
+    ]
+   }
+  },
+  {
+   "name": "ticked today: no reminder today, one each day after; today's morning leaves it out",
+   "today": "2026-12-05",
+   "utc_offset_min": 0,
+   "days": 3,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-05",
+     "repeat": {
+      "every": "day"
+     },
+     "time": "09:00",
+     "estimate": 4,
+     "done": 1796457600000,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "laps": {
+    "task-read": 4
+   },
+   "expect": {
+    "timed": [
+     {
+      "id": "task-read-20261206",
+      "day": "2026-12-06",
+      "time": "09:00",
+      "title": "Read"
+     },
+     {
+      "id": "task-read-20261207",
+      "day": "2026-12-07",
+      "time": "09:00",
+      "title": "Read"
+     }
+    ],
+    "mornings": [
+     {
+      "day": "2026-12-06",
+      "titles": [
+       "Read"
+      ],
+      "laps": 4
+     },
+     {
+      "day": "2026-12-07",
+      "titles": [
+       "Read"
+      ],
+      "laps": 4
+     }
+    ]
+   }
+  },
+  {
+   "name": "one-off tasks: a dated one with a time reminds once; an overdue one is carried into every morning with its laps left",
+   "today": "2026-12-05",
+   "utc_offset_min": 0,
+   "days": 3,
+   "tasks": [
+    {
+     "id": "essay",
+     "title": "Essay",
+     "due": "2026-12-06",
+     "repeat": null,
+     "time": "15:30",
+     "estimate": 2,
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "physics",
+     "title": "Physics",
+     "due": "2026-12-03",
+     "repeat": null,
+     "time": null,
+     "estimate": 3,
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "W"
+    }
+   ],
+   "laps": {
+    "physics": 1
+   },
+   "expect": {
+    "timed": [
+     {
+      "id": "essay",
+      "day": "2026-12-06",
+      "time": "15:30",
+      "title": "Essay"
+     }
+    ],
+    "mornings": [
+     {
+      "day": "2026-12-05",
+      "titles": [
+       "Physics"
+      ],
+      "laps": 2
+     },
+     {
+      "day": "2026-12-06",
+      "titles": [
+       "Essay",
+       "Physics"
+      ],
+      "laps": 4
+     },
+     {
+      "day": "2026-12-07",
+      "titles": [
+       "Essay",
+       "Physics"
+      ],
+      "laps": 4
+     }
+    ]
+   }
+  },
+  {
+   "name": "a series deleted on its day is over: no reminders ahead, no mornings",
+   "today": "2026-12-05",
+   "utc_offset_min": 0,
+   "days": 3,
+   "tasks": [
+    {
+     "id": "task-walk",
+     "title": "Walk",
+     "due": "2026-12-04",
+     "repeat": {
+      "every": "day"
+     },
+     "time": "07:30",
+     "estimate": 1,
+     "done": null,
+     "deleted": 1796378400000,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "laps": {},
+   "expect": {
+    "timed": [],
+    "mornings": []
+   }
+  },
+  {
+   "name": "Monday, Wednesday and Friday, Friday's row left open: it is carried until Monday's row comes",
+   "today": "2026-12-05",
+   "utc_offset_min": 0,
+   "days": 4,
+   "tasks": [
+    {
+     "id": "task-gym",
+     "title": "Gym",
+     "due": "2026-12-04",
+     "repeat": {
+      "every": "week",
+      "days": 21
+     },
+     "time": "18:00",
+     "estimate": 1,
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "laps": {},
+   "expect": {
+    "timed": [
+     {
+      "id": "task-gym",
+      "day": "2026-12-04",
+      "time": "18:00",
+      "title": "Gym"
+     },
+     {
+      "id": "task-gym-20261207",
+      "day": "2026-12-07",
+      "time": "18:00",
+      "title": "Gym"
+     }
+    ],
+    "mornings": [
+     {
+      "day": "2026-12-05",
+      "titles": [
+       "Gym"
+      ],
+      "laps": 1
+     },
+     {
+      "day": "2026-12-06",
+      "titles": [
+       "Gym"
+      ],
+      "laps": 1
+     },
+     {
+      "day": "2026-12-07",
+      "titles": [
+       "Gym"
+      ],
+      "laps": 1
+     },
+     {
+      "day": "2026-12-08",
+      "titles": [
+       "Gym"
+      ],
+      "laps": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "nothing planned: nothing said",
+   "today": "2026-12-05",
+   "utc_offset_min": 0,
+   "days": 3,
+   "tasks": [],
+   "laps": {},
+   "expect": {
+    "timed": [],
+    "mornings": []
+   }
+  }
  ]
 }

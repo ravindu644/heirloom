@@ -159,6 +159,7 @@ both ways         ping / pong every 25 s                  (heartbeat for the tun
 | Android, during a phase | A notification with a live countdown (`setChronometerCountDown`) | Time left at a glance without opening the app |
 | Android, app closed | A `specialUse` foreground service holds a read-only socket to `/api/ws` (OkHttp, JSON ping every 25 s, a partial wakelock while connected, reconnect with backoff and at once on a network change). It starts from the app, on boot and after an update; not with its switch off, Ring here off, or notifications denied | A closed app hears nothing from the server otherwise, and the user ruled out FCM and UnifiedPush |
 | Android, who draws | The native side draws every notification on the phone (countdown, bell, a called lap's alarm, room alerts). Two feeders: the page sends `(timer stamp, state, words)` at each plan; the service sends `(stamp, state)` from the server and words it from templates the page handed over. The newer stamp wins; on a tie the page's words win | One drawer means no two writers on one notification; the stamp keeps a stale feed from undoing a newer one |
+| Android, reminders while the app is closed | The service keeps every task row's reminder fields (`title`, `estimate`, `due`, `time`, `repeat`, `done`, `deleted`, `parent`, `order`), the laps on each, and `settings.morning`, from `keep` and then from the cells it hears. When one of them changes and the page is not there, it plans the task reminders and the morning notes itself: the same rules as the TS core (the `remind` and `roll` fixtures in `today.json` run in both), the same ids, through the notification plugin's own store so a reboot restores them. The page plans the same set whenever it runs | A task added on the laptop, or a series' next day, must remind on the phone without the app being opened (the user, 2026-12-05) |
 | Laptop, tab open | In-page timer plus the Notification API and the bell | Instant |
 | Laptop, tab closed or in background | Web Push from the server at the phase end (VAPID keys made by the server, no paid service) | Background tabs throttle timers |
 | Every device | A per-device "ring here" switch | Phone and laptop on the same desk should not both ring if the user says so |
@@ -174,17 +175,21 @@ else does). Stamps are the timer cell's stamp, compared as plain strings (protoc
   rings in-page instead).
 - `call({ id, at, title, body } | null)`: the soonest called lap you are in, `at` in this
   device's time. Null takes it off.
-- `keep({ server, account, token, device, cursor, on, words, tasks? } | null)`: what the service needs.
+- `keep({ server, account, token, device, cursor, on, words, tasks?, chosen?, morning } | null)`: what the service needs.
   `account` is the account id: any change of `server`, `account` or `token` wipes everything the
   native side holds (stamp, cursor, alarms). `on` is the switch and Ring here together. `tasks`,
-  Today's tasks with their laps' rows, comes only while the page is in step (2 s after a change);
-  the service keeps it up to date from the cells it hears, to name a lap started elsewhere. Null is a
+  every task row's reminder fields (`title`, `estimate`, `due`, `time`, `repeat`, `done`, `deleted`,
+  `parent`, `order`) with its laps' rows, comes only while the page is in step (2 s after a change);
+  the service keeps it and `morning` (settings) up to date from the cells it hears, to name a lap
+  started elsewhere and to plan reminders while the page is away (the row above). Null is a
   sign-out: stop, wipe. `words` are the templates, all from `strings.ts`:
   `{ bell: { lap[4], take[4], next[4], break }, during: { work, short, long }, task: { lap,
   estimated, done } ("Lap {n}, {e} estimated: {title}"), actions: { pause, resume, stop, done,
   next } (a break's countdown has `next`, "Start the next lap now", and never Pause), left: "Paused, {t} left", note: { title: "{room}", body: "{name}: {text}" },
   call: { title: "{name} calls a lap at {time}", body: "{room}" }, starts: { title, body: "{room}",
-  with: "{room}, with {name}" }, keeping, channels: { keep, rooms } }`. OkHttp is pinned at 5.4
+  with: "{room}, with {name}" }, remind: { task, tasks[2], laps[2], titles[3] } (the reminder and
+  morning-note templates, cut from `ring.taskBody`, `morningTitle` and `morningBody`), keeping,
+  channels: { keep, rooms } }`. OkHttp is pinned at 5.4
   while compileSdk is 36 (5.5 wants 37).
 
 The service merges its own feed with the page's by stamp, newer wins, the page on a tie. It

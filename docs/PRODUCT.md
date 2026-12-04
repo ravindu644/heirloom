@@ -52,6 +52,7 @@ Each of these is something a competitor does well. Leaving them out is why this 
 | Subtasks, one level | Enough to break a task down; deeper trees are project management |
 | Due date and repeat (daily, chosen weekdays, weekly) | Free in v1; locked repeats were a Focus To-Do complaint |
 | A time of day on a task's due day ("15:30"), shown on its row; the phone app reminds at that minute if the task is not done. The browser shows the time and does not remind | Asked for by the user on first use: "giving a task a time is the whole point" |
+| A morning note on the phone, at a time set in Settings (07:00 until changed, or off): that day's tasks, laps still planned and their titles. A repeating task's time reminds every day it comes, whether or not the app was opened | The user, 2026-12-05: "at the morning, the app should remember what to do today"; "reminders must always fire just like we do with other notifications" |
 | A day target in pomodoros with a bar that fills toward it | Goal-gradient: effort rises as the goal nears |
 | Quick add with the estimate typed inline ("pointers chapter 3 ~4") | Capture in one line |
 | Recently deleted, 30 days, with "Delete for good" on each row for what should go now | Undo for the rare sync clash, and for mistakes; and the user's word: what is mine I can rename and I can remove |

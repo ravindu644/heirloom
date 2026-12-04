@@ -534,6 +534,20 @@ value that is not a time of day is kept and sent on, and shown and reminded as n
 device clears the day while another sets a time on the day it still saw, both cells are kept
 and the task has a time with no day: it shows and reminds as none until a day is set again.
 
+**A repeating task's time** reminds on every day its series will have a row, whether or not the
+app has been opened since: a device plans each such day in its reminder window (habits use the
+same, section 14) from the series' newest row, the one the new day copies, under the id that
+day's row will have. So a day's reminder is planned long before its row is written, and the row,
+once written, is the same reminder and not a second one. Ended, deleted or done for that day, a
+series reminds no more on it.
+
+**The morning note.** At `settings/current` field `morning` (a local time of day, default `07:00`,
+null for none) a device that can notify says what that day holds: the rows Today would show then,
+as if the new day had already been written, the count of tasks, the laps still planned
+("Planned, left") and their titles in order. A day with nothing on it says nothing. Like a
+task's time it is planned ahead for each day of the window, with what the device holds when it
+plans, and planned again whenever that changes; a tap opens Today.
+
 **Done while its lap runs.** Marking a task done while a lap is running or paused on it ends that
 lap as `stop` does (section 6), in the same turn as the `done`: the work is finished, so the lap
 is, and a timer left counting for a task that is ticked off was read as a bug (the user,
@@ -620,7 +634,10 @@ rule and a day in, the next day out. `next`: a done row's id, `due`, today and r
 which Today says when a repeating task is ticked. `roll`: `today`, `utc_offset_min`, the task rows
 and the task a lap is running on in; the
 rows the new day writes (`id`, `due`, `copies`: the row copied, `parent` for a subtask) and the ids
-on Today, in order, out, and the ids on Upcoming where a case gives `upcoming`. `order`: property checks, described in the file. `squares`: sessions, the
+on Today, in order, out, and the ids on Upcoming where a case gives `upcoming`. `remind`: `today`, `utc_offset_min`, `days`, the task rows and each task's laps in; the task
+reminders of those days (`id`, `day`, `time`, `title`; a held row with a day and a time is
+listed whatever its day) and the mornings (`day`, `titles`, `laps`; a day with no task left out)
+out. The TS core and the phone's service both run them. `order`: property checks, described in the file. `squares`: sessions, the
 timer state, `now` and a task in, `laps` and `squares` out.
 
 **Rows that cannot be real.** A day that is not a calendar date (`2026-02-31`), a time before
@@ -705,7 +722,12 @@ Worked out on the device from `habit` and `checkin` rows.
   today's `target` (the target was lowered since) is read as one without a round. Then each live check-in without one (an older build's, or
   a habit done once a day) fills the lowest round still empty, oldest `at` first; past `target`
   they fill nothing more. A day's count is its filled rounds, and it is done when they reach
-  `target`. Any round may be ticked in any order: 12:00 before 08:00.
+  `target`. A round with a time opens 30 minutes before that local time on its day (never
+  before the day's own midnight): a sunset watched at 17:25 is the 17:30 round. Before that, a
+  device shows it and does not let it be ticked (the user, 2026-12-05: a 20:00 round ticked "done at
+  01:13" says something that did not happen). A round past the day's times (more rounds than
+  `reminds`) is open all day. Open rounds may be ticked in any order: 12:00 before 08:00 once both
+  have come. A check-in already held is read as it is, whatever its time.
 - **Taking a round back** empties it and moves no other: first each live check-in without a
   `round` that fills another round has its place written as its `round`, then `deleted` is set
   on every live check-in that would fill this round (one past `target` that would move in
@@ -880,7 +902,9 @@ name: it was not there to hear `gone`.
 - `notes_read` is how far the account the message is for has read the room's notes, server ms,
   0 for never. See **Notes**.
 - The room's own total for the week is the sum of its members' `week_ms`; `target_ms` is what
-  they are filling together, 0 when none is set. `ranked` says whether this room shows its
+  they are filling together, 0 when none is set. It is at most what the room's members could do
+  at all: 168 hours (a whole week) for each member when it is set. The server refuses more with
+  400 `bad_request`; a target set before members left is kept and shown as it is. `ranked` says whether this room shows its
   members by `week_ms`, most first; otherwise in the live order (see **Order**).
 
 **Start together.** A member calls a lap for a whole minute 1 to 30 minutes ahead; the caller is

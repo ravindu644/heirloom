@@ -543,7 +543,10 @@ Built once in `client/src/ui/kit/` and reused.
   squares and `figure-sm`, as a task's laps ("3 of 5"). Open, one short row per round under the
   title, its box in the control column and its words on the words' edge: the round's reminder
   time in body with tabular figures ("08:00"), "No time set" in `muted` where it has none, and
-  when ticked "done at 08:12" in `label`. A tap on a box ticks that round or takes that round back,
+  when ticked "done at 08:12" in `label`. A round whose time is more than 30 minutes off is not
+  open yet: its box is the kit's off box, its time in `muted`, and "opens at 19:30" stands where
+  "done at" would (a once-a-day habit says it on its line: "Every day, opens at 21:00"). It opens
+  by itself at that minute. A tap on an open box ticks that round or takes that round back,
   in any order (the user's rule: skip 08:00, do 12:00, and 12:00 is what is ticked). An untimed
   round says which one it is ("4th time"). On Habits the box is the only undo: a check-in or a
   take-back raises no bar and no Undo, and the habit's sheet has no "Take one back" (the user:
