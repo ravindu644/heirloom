@@ -356,7 +356,10 @@ test('no loss: A carries a row into today while B, offline, retitles it; both ar
   for (const d of [a, b]) await expect.poll(() => rowsIn(d.page, 'Later today'), { timeout: 5000 }).toContain('xray, retitled');
 });
 
-test('a daily task carried in from tomorrow and done today: the first of a series gives the next on tomorrow; that one, carried in and done too, gives the day after tomorrow; one open row of the series each time', async ({ deviceA: a }) => {
+// Protocol section 12: a tick marks that row and nothing else, and its series comes back the day
+// after the later of today and its due. A row carried in from tomorrow and done today is back
+// tomorrow, written when tomorrow comes, not now.
+test('a daily task carried in from tomorrow and done today: it says it comes back tomorrow, and no row of the series is left open, before or after a reload', async ({ deviceA: a }) => {
   await a.page.setViewportSize(PHONE);
   const { name } = await signedInto(a, 'carryrepeat', (node) => {
     node.engine.write('task', 'a', { title: 'alpha', order: 'A' });
@@ -364,21 +367,23 @@ test('a daily task carried in from tomorrow and done today: the first of a serie
   });
   await go(a.page, 'Today');
   const open = async () => [...(await serverRows(server, name, 'task')).entries()].filter(([, r]) => r.title === 'read' && !r.done && !r.deleted);
-  // The open one: the done one of the series stays in Done under the same title.
-  const carryAndTick = async () => {
-    await list(a.page, 'Upcoming').getByRole('button', { name: /^read/ }).focus();
-    await a.page.keyboard.press('Alt+ArrowUp');
-    await expect.poll(async () => (await open()).map(([, r]) => r.due)).toEqual([today()]);
-    await list(a.page, 'Later today').getByRole('checkbox', { name: 'Done: read' }).click();
-  };
-  // The first row of the series (a plain id): nothing is named for tomorrow yet, so the next is tomorrow.
-  await carryAndTick();
-  await expect.poll(async () => (await open()).map(([id, r]) => [id, r.due])).toEqual([[`read-${dayAfter(1).replaceAll('-', '')}`, dayAfter(1)]]);
-  // That one is named for tomorrow: carried in and done, the next skips tomorrow.
-  await expect(list(a.page, 'Upcoming')).toContainText('read');
-  await carryAndTick();
-  await expect.poll(async () => (await open()).map(([, r]) => r.due)).toEqual([dayAfter(2)]);
-  await expect(list(a.page, 'Upcoming')).toContainText('read');
+  await list(a.page, 'Upcoming').getByRole('button', { name: /^read/ }).focus();
+  await a.page.keyboard.press('Alt+ArrowUp');
+  await expect.poll(async () => (await open()).map(([id, r]) => [id, r.due])).toEqual([['read', today()]]);
+  await list(a.page, 'Later today').getByRole('checkbox', { name: 'Done: read' }).click();
+  await expect(a.page.getByRole('status').filter({ hasText: 'It comes back' })).toContainText('Done: read. It comes back tomorrow.');
+
+  const ids = async () => [...(await serverRows(server, name, 'task')).keys()].sort();
+  await expect.poll(async () => typeof (await rowOf(name, 'read'))?.done).toBe('number');
+  expect(await ids()).toEqual(['a', 'read']);
+  expect(await open()).toEqual([]);
+  await expect(list(a.page, 'Upcoming').getByText('read')).toHaveCount(0);
+  // A load on the same day writes nothing: its day is today now, and today has its row.
+  await a.page.reload();
+  await expect(list(a.page, 'Done').getByRole('checkbox', { name: 'Done: read' })).toHaveCount(1);
+  await a.page.waitForTimeout(500);
+  await expect(list(a.page, 'Upcoming').getByText('read')).toHaveCount(0);
+  expect(await ids(), 'a row was written on a reload the same day').toEqual(['a', 'read']);
 });
 
 // 4. Today, lap by lap: the five latest cards.

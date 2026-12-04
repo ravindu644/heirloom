@@ -158,27 +158,36 @@ test('a first day with nothing says so and offers the quick add', async ({ devic
 // The local day as the app counts it, from this machine's clock and zone, which the browser shares.
 const dayAfter = (days: number) => localDay(Date.now() + days * 86400000, -new Date().getTimezoneOffset());
 
-test('a repeating task marked done says when it comes back, and the server holds one next row, due tomorrow', async ({ deviceA: a }) => {
+// Protocol section 12, "A series and its days": the tick marks that row and nothing else. The
+// next row is written when its day comes (new-day.spec.ts), so tomorrow's is nowhere yet.
+test('a repeating task marked done says when it comes back, and the server holds that row, done, and no next one, before or after a reload', async ({ deviceA: a }) => {
   const name = await onToday([a], 'repeat');
   const node = await signedInNode(name);
-  node.engine.write('task', 'read', { title: 'read 20 pages', estimate: 1, repeat: { every: 'day' }, order: 'V' });
+  // A device that sets a repeat writes today as its due in the same change.
+  node.engine.write('task', 'read', { title: 'read 20 pages', estimate: 1, repeat: { every: 'day' }, due: dayAfter(0), order: 'V' });
   await expect(taskRow(a.page, 'read 20 pages')).toBeVisible();
   await a.page.getByRole('checkbox', { name: 'Done: read 20 pages' }).click();
   await expect.poll(() => said(a.page, 'read 20 pages')).toBe('Done: read 20 pages. It comes back tomorrow. Undo');
-  await expect(list(a.page, 'Upcoming')).toContainText('read 20 pages');
-  await expect(list(a.page, 'Upcoming')).toContainText('tomorrow');
+  await expect(list(a.page, 'Done').getByRole('checkbox', { name: 'Done: read 20 pages' })).toHaveCount(1);
+  // Upcoming is not drawn when empty: no row of it with the title either way.
+  await expect(list(a.page, 'Upcoming').getByText('read 20 pages')).toHaveCount(0);
 
-  const next = `read-${dayAfter(1).replaceAll('-', '')}`;
-  const rows = await waitRows(name, (all) => all.has(next));
-  expect([...rows.keys()].sort()).toEqual(['read', next]);
-  expect(rows.get(next)).toMatchObject({ title: 'read 20 pages', estimate: 1, repeat: { every: 'day' }, order: 'V', due: dayAfter(1) });
-  expect(rows.get(next)?.done ?? null).toBeNull();
+  const rows = await waitRows(name, (all) => typeof all.get('read')?.done === 'number');
+  expect([...rows.keys()]).toEqual(['read']);
+  expect(rows.get('read')).toMatchObject({ title: 'read 20 pages', repeat: { every: 'day' }, due: dayAfter(0) });
+
+  // A load on the same day has nothing to move on to.
+  await a.page.reload();
+  await expect(list(a.page, 'Done').getByRole('checkbox', { name: 'Done: read 20 pages' })).toHaveCount(1);
+  await a.page.waitForTimeout(500);
+  expect(await titles(a.page)).toEqual(['read 20 pages']);
+  expect([...(await serverRows(server, name, 'task')).keys()], 'a row was written on a reload the same day').toEqual(['read']);
 });
 
-test('both laptops offline mark the same repeating task done: back online, one next row and one done task on both, nothing doubled', async ({ deviceA: a, deviceB: b }) => {
+test('both laptops offline mark the same repeating task done: back online, one done task on both and no next row, nothing doubled', async ({ deviceA: a, deviceB: b }) => {
   const name = await onToday([a, b], 'repeat2');
   const node = await signedInNode(name);
-  node.engine.write('task', 'stretch', { title: 'stretch', estimate: 1, repeat: { every: 'day' }, when: 'after lunch', order: 'V' });
+  node.engine.write('task', 'stretch', { title: 'stretch', estimate: 1, repeat: { every: 'day' }, when: 'after lunch', due: dayAfter(0), order: 'V' });
   for (const d of [a, b]) await expect(taskRow(d.page, 'stretch')).toBeVisible();
 
   for (const d of [a, b]) await d.setOffline(true);
@@ -186,21 +195,18 @@ test('both laptops offline mark the same repeating task done: back online, one n
     await expect(statusLine(d.page)).toHaveText(/^No connection/);
     await d.page.getByRole('checkbox', { name: 'Done: stretch' }).click();
     await expect(d.page.getByRole('status').filter({ hasText: 'stretch' })).toContainText('It comes back tomorrow.');
-    await expect(list(d.page, 'Upcoming')).toContainText('stretch');
+    await expect(list(d.page, 'Upcoming').getByText('stretch')).toHaveCount(0);
   }
   for (const d of [a, b]) await d.setOffline(false);
 
-  const next = `stretch-${dayAfter(1).replaceAll('-', '')}`;
-  const rows = await waitRows(name, (all) => all.has(next) && typeof all.get('stretch')?.done === 'number');
-  expect([...rows.keys()].sort()).toEqual(['stretch', next]);
-  expect(rows.get(next)).toMatchObject({ title: 'stretch', estimate: 1, repeat: { every: 'day' }, when: 'after lunch', order: 'V', due: dayAfter(1) });
-  expect(rows.get(next)?.deleted ?? null).toBeNull();
-  expect(rows.get(next)?.done ?? null).toBeNull();
+  const rows = await waitRows(name, (all) => typeof all.get('stretch')?.done === 'number');
+  expect([...rows.keys()]).toEqual(['stretch']);
+  expect(rows.get('stretch')).toMatchObject({ title: 'stretch', estimate: 1, repeat: { every: 'day' }, when: 'after lunch', due: dayAfter(0) });
+  expect(rows.get('stretch')?.deleted ?? null).toBeNull();
   for (const d of [a, b]) {
     await expect(d.page.getByRole('status').filter({ hasText: 'No connection' })).toHaveCount(0, { timeout: 5000 });
-    await expect(list(d.page, 'Upcoming').getByRole('checkbox', { name: 'Done: stretch' })).toHaveCount(1);
     await expect(list(d.page, 'Done').getByRole('checkbox', { name: 'Done: stretch' })).toHaveCount(1);
-    expect(await titles(d.page)).toEqual(['stretch', 'stretch']);
+    expect(await titles(d.page)).toEqual(['stretch']);
   }
 });
 
