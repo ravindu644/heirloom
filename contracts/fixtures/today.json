@@ -268,6 +268,839 @@
    }
   }
  ],
+ "roll": [
+  {
+   "name": "a daily task left unticked yesterday: today's row, at 0 laps, and yesterday's is passed",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [
+     {
+      "id": "task-read-20261204",
+      "due": "2026-12-04",
+      "copies": "task-read"
+     }
+    ],
+    "today": [
+     "task-read-20261204"
+    ]
+   }
+  },
+  {
+   "name": "ticked yesterday: today's row comes all the same",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": 1796292000000,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [
+     {
+      "id": "task-read-20261204",
+      "due": "2026-12-04",
+      "copies": "task-read"
+     }
+    ],
+    "today": [
+     "task-read-20261204"
+    ]
+   }
+  },
+  {
+   "name": "ticked today: nothing until tomorrow",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-04",
+     "repeat": {
+      "every": "day"
+     },
+     "done": 1796378400000,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": []
+   }
+  },
+  {
+   "name": "a week away: one row, today's; the days missed are not owed",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-11-27",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [
+     {
+      "id": "task-read-20261204",
+      "due": "2026-12-04",
+      "copies": "task-read"
+     }
+    ],
+    "today": [
+     "task-read-20261204"
+    ]
+   }
+  },
+  {
+   "name": "the row of a row keeps the series id",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-02",
+     "repeat": {
+      "every": "day"
+     },
+     "done": 1796205600000,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "task-read-20261203",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [
+     {
+      "id": "task-read-20261204",
+      "due": "2026-12-04",
+      "copies": "task-read-20261203"
+     }
+    ],
+    "today": [
+     "task-read-20261204"
+    ]
+   }
+  },
+  {
+   "name": "Monday, Wednesday and Friday: on Tuesday Monday's row stays, its next day has not come",
+   "today": "2026-12-01",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-11-30",
+     "repeat": {
+      "every": "week",
+      "days": 21
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": [
+     "task-read"
+    ]
+   }
+  },
+  {
+   "name": "Monday, Wednesday and Friday, not opened on Wednesday: on Thursday, Wednesday's row",
+   "today": "2026-12-03",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-11-30",
+     "repeat": {
+      "every": "week",
+      "days": 21
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [
+     {
+      "id": "task-read-20261202",
+      "due": "2026-12-02",
+      "copies": "task-read"
+     }
+    ],
+    "today": [
+     "task-read-20261202"
+    ]
+   }
+  },
+  {
+   "name": "today's row deleted: the series is over, and yesterday's does not come back",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "task-read-20261204",
+     "title": "Read",
+     "due": "2026-12-04",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": 1796378400000,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": []
+   }
+  },
+  {
+   "name": "today's row deleted, and the next day: still over",
+   "today": "2026-12-05",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "task-read-20261204",
+     "title": "Read",
+     "due": "2026-12-04",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": 1796378400000,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": []
+   }
+  },
+  {
+   "name": "its only row deleted: nothing comes back",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": 1796292000000,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": []
+   }
+  },
+  {
+   "name": "its only row deleted for good: nothing comes back",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": 1577836800000,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": []
+   }
+  },
+  {
+   "name": "a lap running over midnight on yesterday's row keeps it on Today beside today's",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": "task-read",
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [
+     {
+      "id": "task-read-20261204",
+      "due": "2026-12-04",
+      "copies": "task-read"
+     }
+    ],
+    "today": [
+     "task-read",
+     "task-read-20261204"
+    ]
+   }
+  },
+  {
+   "name": "its checklist comes along, all of it open; a deleted subtask does not",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-study",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "sub-a",
+     "title": "Read",
+     "due": null,
+     "repeat": null,
+     "done": null,
+     "deleted": null,
+     "parent": "task-study",
+     "order": "V"
+    },
+    {
+     "id": "sub-b",
+     "title": "Read",
+     "due": null,
+     "repeat": null,
+     "done": 1796292000000,
+     "deleted": null,
+     "parent": "task-study",
+     "order": "W"
+    },
+    {
+     "id": "sub-c-20261203",
+     "title": "Read",
+     "due": null,
+     "repeat": null,
+     "done": null,
+     "deleted": null,
+     "parent": "task-study",
+     "order": "X"
+    },
+    {
+     "id": "sub-d",
+     "title": "Read",
+     "due": null,
+     "repeat": null,
+     "done": null,
+     "deleted": 1796292000000,
+     "parent": "task-study",
+     "order": "Y"
+    }
+   ],
+   "expect": {
+    "writes": [
+     {
+      "id": "task-study-20261204",
+      "due": "2026-12-04",
+      "copies": "task-study"
+     },
+     {
+      "id": "sub-a-20261204",
+      "due": null,
+      "copies": "sub-a",
+      "parent": "task-study-20261204"
+     },
+     {
+      "id": "sub-b-20261204",
+      "due": null,
+      "copies": "sub-b",
+      "parent": "task-study-20261204"
+     },
+     {
+      "id": "sub-c-20261204",
+      "due": null,
+      "copies": "sub-c-20261203",
+      "parent": "task-study-20261204"
+     }
+    ],
+    "today": [
+     "task-study-20261204"
+    ]
+   }
+  },
+  {
+   "name": "a repeating row with no day: today's row",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": null,
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [
+     {
+      "id": "task-read-20261204",
+      "due": "2026-12-04",
+      "copies": "task-read"
+     }
+    ],
+    "today": [
+     "task-read-20261204"
+    ]
+   }
+  },
+  {
+   "name": "moved by hand to a later day: it waits for that day",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-06",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": [],
+    "upcoming": [
+     "task-read"
+    ]
+   }
+  },
+  {
+   "name": "not repeating: an old task stays where it is",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-01",
+     "repeat": null,
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": [
+     "task-read"
+    ]
+   }
+  },
+  {
+   "name": "today's row moved to tomorrow: yesterday's stays passed, the moved one waits on Upcoming",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "task-read-20261204",
+     "title": "Read",
+     "due": "2026-12-05",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": [],
+    "upcoming": [
+     "task-read-20261204"
+    ]
+   }
+  },
+  {
+   "name": "its repeat set to none on the newest row: the series ends there, an ordinary task",
+   "today": "2026-12-05",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "task-read-20261204",
+     "title": "Read",
+     "due": "2026-12-04",
+     "repeat": null,
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": [
+     "task-read-20261204"
+    ]
+   }
+  },
+  {
+   "name": "an older build's tick made today's row: nothing more is written",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-03",
+     "repeat": {
+      "every": "day"
+     },
+     "done": 1796292000000,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "task-read-20261204",
+     "title": "Read",
+     "due": "2026-12-04",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": [
+     "task-read-20261204"
+    ]
+   }
+  },
+  {
+   "name": "an older build's tick and Undo, the same day: its next row waits out of Upcoming",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-04",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "task-read-20261205",
+     "title": "Read",
+     "due": "2026-12-05",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": [
+     "task-read"
+    ],
+    "upcoming": []
+   }
+  },
+  {
+   "name": "an older build's Undo deleted the next row ahead of its day: on that day it comes back",
+   "today": "2026-12-05",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-04",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "task-read-20261205",
+     "title": "Read",
+     "due": "2026-12-05",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": 1796378400000,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [
+     {
+      "id": "task-read-20261205",
+      "due": "2026-12-05",
+      "copies": "task-read"
+     }
+    ],
+    "today": [
+     "task-read-20261205"
+    ]
+   }
+  },
+  {
+   "name": "an older build's Undo deleted the next row ahead, days ago: the series goes on",
+   "today": "2026-12-04",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-01",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "task-read-20261202",
+     "title": "Read",
+     "due": "2026-12-02",
+     "repeat": {
+      "every": "day"
+     },
+     "done": null,
+     "deleted": 1796119200000,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [
+     {
+      "id": "task-read-20261204",
+      "due": "2026-12-04",
+      "copies": "task-read"
+     }
+    ],
+    "today": [
+     "task-read-20261204"
+    ]
+   }
+  },
+  {
+   "name": "an older build's tick on Upcoming and Undo: one row of the series on Upcoming",
+   "today": "2026-12-01",
+   "utc_offset_min": 0,
+   "running": null,
+   "tasks": [
+    {
+     "id": "task-read",
+     "title": "Read",
+     "due": "2026-12-07",
+     "repeat": {
+      "every": "week",
+      "days": 1
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    },
+    {
+     "id": "task-read-20261214",
+     "title": "Read",
+     "due": "2026-12-14",
+     "repeat": {
+      "every": "week",
+      "days": 1
+     },
+     "done": null,
+     "deleted": null,
+     "parent": null,
+     "order": "V"
+    }
+   ],
+   "expect": {
+    "writes": [],
+    "today": [],
+    "upcoming": [
+     "task-read"
+    ]
+   }
+  }
+ ],
  "order": {
   "about": "Each pair asks for a key between a and b (null is the open end). Any key is right that is 1 to 64 of 0-9 A-Z a-z, sorts after a and before b as a plain string, and does not end in 0 (nothing fits before a key that does). Each list starts empty and inserts at the given positions; the keys must sort in list order after every insert.",
   "between": [

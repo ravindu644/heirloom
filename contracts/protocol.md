@@ -474,21 +474,53 @@ Anything else is all title. An empty title adds nothing.
 Monday to bit 6 Sunday; a weekly task is a mask of one day). The day after a given day is the
 first day strictly later that the rule allows.
 
-**The next one.** Marking a repeating task done makes the next task of the series, a row of its
-own, so each day's laps stay with that day's task:
+**A series and its days.** A repeating task is a series of rows, one for each day it comes, so
+each day's laps stay with that day's task. A row's id is the series id, `-` and its day as eight
+digits: `task-read-20261125`; the series id is a row's id without such an ending, and the
+series' first row has none. Two devices that make the same day's row offline therefore make the
+same row. A row's **day** is the day in its id, or its `due` for the first row: a row moved to
+another day keeps the day it was made for. Ticking a row done marks that row and nothing else
+(older builds also wrote the next day's row at once; such a row is read like any other).
 
-- its `due` is the day after the later of today and the done task's own `due` (days missed are
-  not owed); and where the series already has a row for that day (a task carried to an earlier
-  day and done there, or its day edited back), the first allowed day after it that the series
-  has had no row for, so a series never ends because someone was ahead of it;
-- its id is the series id, `-`, and that day as eight digits: `task-read-20261125`. The series id
-  is the done task's id without such an ending. Two devices that mark the same task done offline
-  therefore make the same row;
-- it copies `project`, `title`, `notes`, `estimate`, `repeat`, `when`, `time`, `work_ms`, `short_ms`,
-  `long_ms` and `order`.
-  Subtasks are not copied.
+**A new day.** A series moves on when its day comes, done or not: the user does a daily task's
+laps and leaves it unticked, and the next morning it must be today's, at 0 laps, not yesterday's
+at 4 of 4. On the local day `today`, take the series' newest row (the greatest `due`, a row with
+no `due` older than any with one, ties by id), leaving out a row **deleted ahead**: one whose
+`deleted` is before the local midnight that began its day (only an older build's Undo of a tick
+does that; `deleted` for good, 1577836800000, is never ahead). If that newest row is deleted, the series is over: nothing is written. Otherwise,
+when it has a `repeat` and the latest day on or before `today` that its rule allows is after its
+`due` (or it has no `due`), the device writes the series' row for that day:
 
-Marking it not done again sets `deleted` on that next row; done again clears it.
+- `due` that day; `project`, `title`, `notes`, `estimate`, `repeat`, `when`, `time`, `work_ms`,
+  `short_ms`, `long_ms` and `order` copied from the newest row;
+- each of its subtasks that is not deleted, copied open: id the subtask's own series id, `-` and
+  the day; `parent` the new row; `title`, `notes`, `estimate` and `order` copied. A daily task with
+  a checklist starts each day with the whole list unticked (the user, 2026-12-04: "all are fresh");
+- where that id is already held, deleted ahead, the same cells and `deleted: null`; held any
+  other way, nothing.
+
+Every cell is stamped at the local midnight that began that day, with the writer's device id
+(as a rang row is, section 11): counter 1 from a device that has heard the server since it
+opened, 0 from one that has not and is offline. So any edit a person makes that day wins over a
+copy, and a copy from a device that knew everything wins over one from a device that did not.
+A device does this when it loads, once it has heard the server (or at once when offline), and
+when its day turns. Days missed are not owed: after a week away, one row, today's.
+
+The row it moved on from is left as it was, its laps where they ran, in Progress on their days.
+It is **passed** while its series has a row not deleted ahead (deleted or not) whose day is after
+its own and on or before `today`; a passed row is on neither Today nor Upcoming. A lap running or
+paused on it keeps it on Today until that lap ends: a lap over midnight is not pulled from under
+the person. Of a series' open rows that are not passed, only the earliest (by `due`, then id) is
+on Upcoming, and none is while one is on Today.
+
+Deleting a row of a series ends the series: it is the newest, and it is deleted. Bringing it
+back from Recently deleted starts it again. Setting the newest row's `repeat` to none ends it too,
+and that row stays as an ordinary task.
+
+A top-level task given a `repeat` while it had none, with no `due` or a `due` before today, is
+given today as its `due` in the same change, unless the change sets `due` itself: otherwise the
+new day would move it on the moment it was set. Changing the rule of a row that already repeats
+leaves its day alone.
 
 **A task's time.** `time` is a local time of day, `15:30`, on the task's `due` day; it means
 nothing while `due` is unset, and a device that sets a time on a task with no day writes today
@@ -538,7 +570,7 @@ by `order`, then by row id, so two devices that picked the same key still agree.
 
 | List | Rows |
 |---|---|
-| Today | not done, not deleted, no `parent`, and `due` is unset or today or earlier. By order. A task is "running" while the timer is on a lap for it that has not rung (counting or paused). The first that is not running is "next": so when a lap on the top task rings, that task is next again, and the plan's order decides what a new lap is for |
+| Today | not done, not deleted, not passed, no `parent`, and `due` is unset or today or earlier. By order. A task is "running" while the timer is on a lap for it that has not rung (counting or paused). The first that is not running is "next": so when a lap on the top task rings, that task is next again, and the plan's order decides what a new lap is for |
 | Upcoming | the same, with `due` after today. By order, as Today is: the day is what a row says, not where it stands |
 | Done | `done` falls on today. By when it was done |
 | Recently deleted | `deleted` in the last 30 days. Newest first |
@@ -583,8 +615,12 @@ row, so the count never trails the day's. "2 of 4" counts laps; the squares may 
 under 0 for a task. A task without an estimate adds nothing.
 
 Fixture: `today.json`. `quick_add`: text in, title and estimate out, or `null`. `repeat`: the
-rule and a day in, the next day out. `next`: a done task's id, `due`, today and rule in, the next
-row's id and `due` out. `order`: property checks, described in the file. `squares`: sessions, the
+rule and a day in, the next day out. `next`: a done row's id, `due`, today and rule in, the id and
+`due` of the row its series comes back with out (the day after the later of today and its `due`),
+which Today says when a repeating task is ticked. `roll`: `today`, `utc_offset_min`, the task rows
+and the task a lap is running on in; the
+rows the new day writes (`id`, `due`, `copies`: the row copied, `parent` for a subtask) and the ids
+on Today, in order, out, and the ids on Upcoming where a case gives `upcoming`. `order`: property checks, described in the file. `squares`: sessions, the
 timer state, `now` and a task in, `laps` and `squares` out.
 
 **Rows that cannot be real.** A day that is not a calendar date (`2026-02-31`), a time before

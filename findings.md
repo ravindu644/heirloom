@@ -44,7 +44,6 @@ when it is done.
 - [5] For the ui lane's next round, from the browser tests: signing in after a sign out lands on Settings (the address is still `#/settings`): go to Focus. The last-tap line's parts have no space between them in the markup ("chapter 3,4 laps."), so a screen reader runs them together.
 - [4] A task's `notes` field has no screen: PRODUCT section 2 does not list notes, so the design review had it taken out of the sheet. The user's call.
 - [4] A project may be tomato (`you`), which is also the colour of every lap. The five project tones are the lead's bridge between PRODUCT ("projects with a colour") and DESIGN ("one hue"); the user may want real hues instead.
-- [4] A repeating task's subtasks are not copied to the next one. Habits are the home of daily checklists; revisit if it grates.
 - [5] Stats use the viewer's current UTC offset for every day. A country with summer time shifts old laps by an hour across midnight.
 - [9] SQLite creates `heirloom.db` as 0644, and the data directory is 0700 only when heirloomd makes it. Settle with the systemd unit.
 - [any] `tools/style-check.mjs` sees `200ms` in text but not `setTimeout(fn, 200)`.
@@ -131,3 +130,6 @@ when it is done.
 - Theme: another open tab or the installed window keeps its old light or dark until reloaded; a 'storage' listener on heirloom-theme would carry a new pick across (code review, nit).
 - room-eight: a long name ("isuru_the_night_owl_of_block_c") and the line under it run under the cheer button at 412 and 1440, light and dark; design-audit does not catch it (design review, 2026-12-01).
 - tests/e2e/fit-halves.spec.ts:110 failed once under the full run: its own heirloomd took past the shutdown deadline ("context deadline exceeded"); passed 3 of 3 alone (2026-12-01).
+- [23] A lap on a repeating task that rings after midnight, then "Start the next lap" from the notification: the server starts it on yesterday's row (`server/timer/tap.go` knows nothing of passed rows), so that lap counts on yesterday's task. Its minutes still land on today.
+- [23] Flaky under `make check` load (27 of 27 alone): first-hour.spec.ts "reduced motion: Escape or Close on a habit's sheet", the Enter on a just-added habit's row may land while the row redraws on the server's ack.
+- [23] An older build's next row `read-<D+1>` carried to day D and ticked there: the bar says "comes back tomorrow", but D+1's id is held, so the series skips to D+2. Only rows from 1.0.10 and before.
