@@ -55,12 +55,6 @@ export const PROJECTS: ProjectView[] = [
 ];
 
 const shift = (day: string, days: number) => new Date(Date.parse(day) + days * 24 * 60 * MIN).toISOString().slice(0, 10);
-// The first day strictly later that the rule allows. Bit 0 is Monday.
-function dayAfter(day: string, repeat: NonNullable<Repeat>): string {
-  for (let next = shift(day, 1); ; next = shift(next, 1)) {
-    if (repeat.every === 'day' || repeat.days & (1 << ((new Date(next).getUTCDay() + 6) % 7))) return next;
-  }
-}
 
 /** The lap the timer is on: how much of it has run, as a share and in ms, and whether its bell has gone. */
 export type DemoLap = () => { share: number; ms: number; over: boolean };
@@ -164,17 +158,8 @@ export function demoToday(seed: DemoDay, timer: ReadonlySignal<TimerState>, lap:
         ...(fields.time && !fields.due && !tasks.value.find((task) => task.id === id)?.due && { due: DAY }),
         project: fields.project === null ? undefined : (fields.project ?? tasks.value.find((task) => task.id === id)?.project),
       } as Partial<DemoTask>),
-    setDone(id, done) {
-      const task = tasks.value.find((one) => one.id === id);
-      if (!task) return;
-      change(id, { done });
-      if (!task.repeat) return;
-      const series = id.replace(/-\d{8}$/, '');
-      const due = dayAfter(task.due && task.due > DAY ? task.due : DAY, task.repeat);
-      const again = `${series}-${due.replaceAll('-', '')}`;
-      if (tasks.value.some((one) => one.id === again)) change(again, { deleted: done ? undefined : now() });
-      else if (done) tasks.value = [...tasks.value, { ...task, id: again, due, done: false, squares: [] }];
-    },
+    // As the app: the next row of a repeating task is written when its day comes, not on the tick.
+    setDone: (id, done) => change(id, { done }),
     remove: (id) => change(id, { deleted: now() }),
     restore: (id) => change(id, { deleted: undefined }),
     // For good: the task and its subtasks are on no screen again.

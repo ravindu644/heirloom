@@ -5,7 +5,7 @@ import type { Engine } from '../../sync/engine.ts';
 import type { Focus } from '../../sync/focus.ts';
 import type { Settings } from '../../sync/settings.ts';
 import type { SubtaskView, TaskView, Today } from '../../sync/today.ts';
-import { upNext } from '../../core/today.ts';
+import { nextTask, upNext } from '../../core/today.ts';
 import { Button } from '../kit/button.tsx';
 import { Figures } from '../kit/figures.tsx';
 import { Fold, Kept } from '../kit/fold.tsx';
@@ -91,10 +91,9 @@ export function TodayScreen({ engine, focus, today, settings, app, onReminderSet
     // The stop as the core recorded it, in the words Focus has for it: a lap by the day's count, a start taken back as that.
     const stop = onIt ? focus.lastStop.peek() : null;
     const lapEnds = !stop ? undefined : stop.phase === 'work' && !stop.counted ? s.today.noLap : stopSaid(stop, today.figures().laps);
-    // A repeating task has made its next one by now: say when that is, from the row itself.
-    const series = task.id.replace(/-\d{8}$/, '');
-    const again = task.repeat && today.upcoming.value.find((other) => other.id !== task.id && other.id.startsWith(`${series}-`));
-    say({ lead: s.today.saidDone, title: task.title, tail: lapEnds ?? (again?.due ? s.today.comesBack(again.due, day) : undefined), undo: () => today.setDone(task.id, false) });
+    // A repeating task's next row is only written when its day comes, so its day is read off the rule.
+    const again = task.repeat ? nextTask(task.id, task.due, day, task.repeat).due : null;
+    say({ lead: s.today.saidDone, title: task.title, tail: lapEnds ?? (again ? s.today.comesBack(again, day) : undefined), undo: () => today.setDone(task.id, false) });
   };
   const remove = (task: TaskView) => {
     setOpen(null);
