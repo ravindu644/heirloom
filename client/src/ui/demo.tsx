@@ -394,6 +394,7 @@ const HABIT_SCENES: Record<string, Scene> = {
   'habits-round-tick': { ...week, about: 'Open, a tap on the 4th time: that box is ticked, 4 of 5, and no bar speaks', habits: [GMAIL, ...HABITS], tap: ["Today's times", '4th time'] },
   'habits-round-back': { ...week, about: 'Open, a tap on ticked 08:00: 08:00 itself is taken back, and no bar speaks', habits: [GMAIL, ...HABITS], tap: ["Today's times", '08:00'] },
   'habits-round-any': { ...week, about: 'Times ticked in any order: 08:00 skipped, 12:00 done, and a tap on 16:00 ticks 16:00', habits: [{ ...GMAIL, at: [null, '12:05'], counts: { ...GMAIL.counts, [DAY]: 1 } }, ...HABITS], tap: ["Today's times", '16:00'] },
+  'habits-not-yet': { ...week, about: 'At 16:40, the times not come yet: 20:00 and 22:00 greyed and not to be ticked until half an hour before, and a once-a-day habit at 21:30 saying it opens at 21:00', habits: [{ ...GMAIL, reminds: ['08:00', '12:00', '16:00', '20:00', '22:00'], at: ['08:12', null, '16:05'], counts: { ...GMAIL.counts, [DAY]: 2 } }, { ...HABITS[0]!, counts: {} }, ...HABITS.slice(1)], tap: ["Today's times"] },
   'habits-rounds-done': { ...week, about: 'Every time of the day done, closed: five squares filled, 5 of 5', habits: [{ ...GMAIL, counts: { ...GMAIL.counts, [DAY]: 5 }, at: ['08:12', '12:40', '13:55', '14:30', '16:05'] }, ...HABITS] },
   'habits-rounds-two': { ...week, about: 'Two counted habits open at once: opening one leaves the other open', habits: [GMAIL, ...HABITS], tap: ["Today's times", 'css:[data-habit="water"] button[aria-expanded]'] },
 };
@@ -450,7 +451,7 @@ const MORE: Record<string, Scene> = {
   'settings-ring-blocked': { ...idleAt2, about: 'Settings on a device that will not let heirloom notify: the bell says why it cannot ring', settings: true, day: day(), ringBlocked: true },
   'settings-over': { ...idleAt2, about: 'A lap length kept by an earlier build, over the top there is now: shown and stepped from 360', settings: true, day: day(), prefs: { work_ms: 400 * MIN } },
   'settings-top': { ...idleAt2, about: 'Settings with every number at its top: each plus is off', settings: true, day: day(), prefs: { work_ms: 360 * MIN, short_ms: 60 * MIN, long_ms: 60 * MIN, day_target: 24 } },
-  'settings-changed': { ...idleAt2, about: 'Settings with most things changed', settings: true, day: day(), prefs: { work_ms: 50 * MIN, short_ms: 10 * MIN, long_ms: 30 * MIN, auto_break: true, auto_work: true, celebrate: false, day_target: 0, share_task: true } },
+  'settings-changed': { ...idleAt2, about: 'Settings with most things changed', settings: true, day: day(), prefs: { work_ms: 50 * MIN, short_ms: 10 * MIN, long_ms: 30 * MIN, auto_break: true, auto_work: true, celebrate: false, day_target: 0, share_task: true, morning: null } },
   'settings-bell-struck': { ...idleAt2, about: 'The bell: Struck bell just picked, and played once', settings: true, day: day(), tap: 'Struck bell' },
   'settings-phone-app': { ...idleAt2, about: 'Settings in the phone app, where a copy cannot be saved to a file', settings: true, day: day(), phoneApp: true },
   'settings-phone-asleep': { ...idleAt2, about: 'Settings in the phone app while Android may stop heirloom in the background: the way to let it run, under the bell', settings: true, day: day(), phoneApp: true, mayStop: true },

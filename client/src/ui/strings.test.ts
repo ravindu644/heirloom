@@ -13,6 +13,15 @@ test('the countdown in the notification names the lap by the day when it is for 
   assert.equal(ring.lapOn('Essay', 2, 4), 'Lap 2, 4 estimated: Essay');
 });
 
+test('the morning note counts the day and names its first two tasks', () => {
+  assert.equal(ring.morningTitle(4, 15), '4 tasks today, 15 laps');
+  assert.equal(ring.morningTitle(1, 1), '1 task today, 1 lap');
+  assert.equal(ring.morningTitle(2, 0), '2 tasks today');
+  assert.equal(ring.morningBody(['Essay draft']), 'Essay draft');
+  assert.equal(ring.morningBody(['Essay draft', 'Physics set']), 'Essay draft and Physics set');
+  assert.equal(ring.morningBody(['Essay draft', 'Physics set', 'Call home', 'Laundry']), 'Essay draft, Physics set and 2 more');
+});
+
 const MIN = 60000;
 
 test('the clock reads minutes under 100 minutes and hours from there', () => {

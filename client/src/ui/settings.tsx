@@ -11,6 +11,7 @@ import type { ServerChoice } from '../sync/server.ts';
 import { SOUNDS, type Settings as SettingsData, type SettingsView, type Sound } from '../sync/settings.ts';
 import { Button } from './kit/button.tsx';
 import { cx } from './kit/cx.ts';
+import { Field } from './kit/field.tsx';
 import { Fold } from './kit/fold.tsx';
 import form from './kit/form.module.css';
 import links from './kit/links.module.css';
@@ -23,7 +24,7 @@ import { Stepper } from './kit/stepper.tsx';
 import { Switch } from './kit/switch.tsx';
 import { useWide } from './kit/wide.ts';
 import css from './settings.module.css';
-import { Lengths } from './kit/lengths.tsx';
+import { Lengths, targetTop } from './kit/lengths.tsx';
 import * as s from './strings.ts';
 
 // The schema allows a lap of a whole day. These are where a stepper stops being the way to get there.
@@ -33,8 +34,6 @@ let moved = false;
 addEventListener('hashchange', (event) => void (new URL(event.oldURL).hash && (moved = true)));
 const cameFrom = () => moved;
 
-// More laps than this in a day target and its bar would be dust.
-const TARGET_MAX = 24;
 
 /**
  * Reached from the person, not from the five destinations: the account, then everything that is
@@ -82,6 +81,15 @@ export function Settings({ engine, settings, invites, admins, resets, rooms, ser
   // Plain http to anything but this device itself: what is sent can be read on the way. One
   // check for the phone app and the browser, core's.
   const plain = choice ? choice.plain : isPlain(location.origin);
+  // The morning note's time, kept while it is off so switching it on again brings the same one back.
+  const morningKept = useRef('07:00');
+  if (all.morning !== null) morningKept.current = all.morning;
+  // What is being typed, over the time it was typed over: a time changed elsewhere replaces it, as in the stepper.
+  const [morningDraft, setMorningDraft] = useState<{ text: string; over: string | null } | null>(null);
+  const keepMorning = (time: string) => {
+    setMorningDraft(null);
+    if (time && time !== all.morning) settings.set({ morning: time });
+  };
   const [refusal, setRefusal] = useState('');
   const [copy, setCopy] = useState('');
   const file = useRef<HTMLInputElement>(null);
@@ -214,9 +222,9 @@ export function Settings({ engine, settings, invites, admins, resets, rooms, ser
           text={s.settings.targetText(all.day_target)}
           less={s.settings.targetLess}
           more={s.settings.targetMore}
-          onLess={() => settings.set({ day_target: Math.max(0, all.day_target - 1) })}
-          onMore={() => settings.set({ day_target: Math.min(TARGET_MAX, all.day_target + 1) })}
-          top={all.day_target >= TARGET_MAX}
+          onLess={() => settings.set({ day_target: Math.max(0, Math.min(targetTop(all.work_ms), all.day_target - 1)) })}
+          onMore={() => settings.set({ day_target: Math.min(targetTop(all.work_ms), all.day_target + 1) })}
+          top={all.day_target >= targetTop(all.work_ms)}
           floor={all.day_target <= 0}
         />
         <Note>{s.settings.targetNote}</Note>
@@ -267,6 +275,25 @@ export function Settings({ engine, settings, invites, admins, resets, rooms, ser
             </Button>
             <Note>{s.settings.letRunNote}</Note>
           </div>
+        )}
+      </Panel>
+
+      <Panel title={s.settings.morning}>
+        <Switch label={s.settings.morningOn} note={s.settings.morningNote} on={all.morning !== null} onChange={(on) => settings.set({ morning: on ? morningKept.current : null })} />
+        {/* Picked as a task's time is, and saved when it is set (change, leaving the field, Enter),
+            not on every keystroke: each write is a synced cell that replans every reminder. A field
+            cleared by hand is no time, and off is the switch's to say. */}
+        {all.morning !== null && (
+          <Field
+            key="at"
+            label={s.settings.morningAt}
+            type="time"
+            value={morningDraft && morningDraft.over === all.morning ? morningDraft.text : all.morning}
+            onInput={(event) => setMorningDraft({ text: event.currentTarget.value, over: all.morning })}
+            onChange={(event) => keepMorning(event.currentTarget.value)}
+            onBlur={(event) => keepMorning(event.currentTarget.value)}
+            onKeyDown={(event) => event.key === 'Enter' && keepMorning(event.currentTarget.value)}
+          />
         )}
       </Panel>
 

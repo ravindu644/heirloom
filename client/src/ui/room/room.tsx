@@ -38,8 +38,8 @@ import css from './room.module.css';
 
 const MIN = 60000;
 const HOUR = 3600000;
-// A room is 16 people at most, and 25 hours a week each is a lot: more than this together is nobody's target.
-const TARGET_MAX = 400;
+// A week is 168 hours, so a room's target is at most that for each member (protocol section 15).
+const WEEK_HOURS = 168;
 
 const why = (result: RoomResult) => (result.ok ? '' : (s.room.errors[result.error] ?? s.room.failed));
 
@@ -99,6 +99,8 @@ function RoomSheet({ room, rooms, pictures, onClose }: { room: RoomView; rooms: 
   const [leaving, setLeaving] = useState(false);
   const [renamed, setRenamed] = useState(false);
   const hours = Math.round(room.target_ms / HOUR);
+  // The server refuses more. One kept from before members left is shown as it is; the first step down brings it to the top.
+  const top = room.members.length * WEEK_HOURS;
   const change = async (fields: Parameters<Rooms['update']>[1]) => setSaid(why(await rooms.update(room.id, fields)));
   const copy = async () => setCopied((await copyText(room.code)) ? s.room.copied : s.room.copyFailed);
   // The name, the target and the order are the keeper's to change; `youKeep` is also true where
@@ -148,9 +150,9 @@ function RoomSheet({ room, rooms, pictures, onClose }: { room: RoomView; rooms: 
           text={s.room.hours(hours)}
           less={s.room.targetLess}
           more={s.room.targetMore}
-          onLess={() => change({ target_ms: Math.max(0, hours - 1) * HOUR })}
-          onMore={() => change({ target_ms: Math.min(TARGET_MAX, hours + 1) * HOUR })}
-          typed={{ value: hours, min: 0, max: TARGET_MAX, label: s.room.target, onSet: (value) => change({ target_ms: value * HOUR }) }}
+          onLess={() => change({ target_ms: Math.max(0, Math.min(top, hours - 1)) * HOUR })}
+          onMore={() => change({ target_ms: Math.min(top, hours + 1) * HOUR })}
+          typed={{ value: hours, min: 0, max: top, label: s.room.target, onSet: (value) => change({ target_ms: value * HOUR }) }}
         />
       </fieldset>
 

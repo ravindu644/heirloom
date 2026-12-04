@@ -59,11 +59,11 @@ export function Shorts({ children }: { children: ComponentChildren }) {
   return <div class={css.shorts}>{children}</div>;
 }
 
-/** One short row: a box and its words, one target; the box in the row's box column, the words on its words' edge. `struck` draws the words done. */
-export function Short({ checked, label, onChange, struck, children }: { checked: boolean; label: string; onChange: (checked: boolean) => void; struck?: boolean; children: ComponentChildren }) {
+/** One short row: a box and its words, one target; the box in the row's box column, the words on its words' edge. `struck` draws the words done; `off`, the box's. */
+export function Short({ checked, label, off, onChange, struck, children }: { checked: boolean; label: string; off?: boolean; onChange: (checked: boolean) => void; struck?: boolean; children: ComponentChildren }) {
   return (
     <div class={cx(css.short, struck && checked && css.struck)}>
-      <Check checked={checked} label={label} onChange={onChange}>
+      <Check checked={checked} label={label} off={off} onChange={onChange}>
         {children}
       </Check>
     </div>

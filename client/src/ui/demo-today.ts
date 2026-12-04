@@ -121,7 +121,8 @@ export function demoToday(seed: DemoDay, timer: ReadonlySignal<TimerState>, lap:
     deleted: computed(() => tasks.value.filter((task) => task.deleted && task.deleted !== GONE && !task.parent).map(view)),
     projects,
     // Nothing in the demo reminds: the platform reads this, not a screen.
-    timed: signal([]),
+    timed: () => [],
+    mornings: () => [],
     figures() {
       // A running lap is today's, begun before midnight or not; `lap()` holds only its minutes since midnight.
       const inLap = timer.value.phase === 'work' ? lap() : null;

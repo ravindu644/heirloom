@@ -240,6 +240,10 @@ export const ring = {
   remindBody: 'Planned for today.',
   // A task's reminder, at its minute: its title, and when it was planned for.
   taskBody: (time: string) => `Planned for ${time}.`,
+  // The morning note (protocol section 12): the day's count over its titles. Laps 0 are left out,
+  // never said as "0 laps"; the body names one or two and counts the rest, as the phone cuts it to a line.
+  morningTitle: (tasks: number, laps: number) => `${plural(tasks, 'task', 'tasks')} today${laps > 0 ? `, ${plural(laps, 'lap', 'laps')}` : ''}`,
+  morningBody: (titles: string[]) => (titles.length <= 2 ? titles.join(' and ') : `${titles[0]}, ${titles[1]} and ${titles.length - 2} more`),
   // The phone while heirloom is closed (DESIGN.md). Its background service fills the braces itself
   // from what the server says. A lap started elsewhere before the app has its task: never a guess.
   lapElsewhere: 'A lap',
@@ -347,6 +351,11 @@ export const settings = {
   targetNote: 'Today shows a bar of this many laps. It can be changed there too.',
   restDays: 'Rest days',
   restNote: 'Two days a week may stay empty without breaking your streak. Pin one or both to a weekday; any left come on the first days you miss.',
+  // The morning note: one setting for the account, said by the phone app alone (PRODUCT.md).
+  morning: 'The morning note',
+  morningOn: 'Tell me what today holds',
+  morningNote: 'The phone app sends it, with the tasks and the laps still planned.',
+  morningAt: 'At',
   finish: 'A finished lap',
   celebrate: 'Mark a finished lap',
   celebrateNote: 'A short motion when a lap reaches its bell, and one line at the laps worth it: the first, the 25th, a best week. Off, a finished lap is its numbers and nothing more.',
@@ -785,6 +794,12 @@ export const habits = {
   doneAt: (at: number) => `done at ${wall(at)}`,
   // A round's box, for a screen reader: the habit and which time. Ticked or not is the box's own state.
   roundCheck: (title: string, time: string | undefined, n: number) => `${title}, ${time ?? nth(n)}`,
+  // A time not come yet cannot be ticked (a 20:00 round "done at 01:13" never happened): its box is
+  // off, and this says when it opens, after the habit's name and on a once-a-day row's line.
+  opens: (time: string) => `opens at ${time}`,
+  // The same, as the box's name for a screen reader: a once-a-day habit's, and one round's.
+  checkOpens: (title: string, opens: string) => `Check in: ${title}, opens at ${opens}`,
+  roundOpens: (title: string, time: string | undefined, n: number, opens: string) => `${title}, ${time ?? nth(n)}, opens at ${opens}`,
   saidArchived: 'Archived:',
   holdHint: 'Press and hold a habit to move it.',
   archived: (n: number) => `Archived, ${n}`,

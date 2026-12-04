@@ -8,6 +8,7 @@ import type { SubtaskView, TaskView, Today } from '../../sync/today.ts';
 import { nextTask, upNext } from '../../core/today.ts';
 import { Button } from '../kit/button.tsx';
 import { Figures } from '../kit/figures.tsx';
+import { targetTop } from '../kit/lengths.tsx';
 import { Fold, Kept } from '../kit/fold.tsx';
 import { stopSaid } from '../focus/stopped.ts';
 import { picked } from '../focus/choice.ts';
@@ -32,9 +33,6 @@ import { useTick } from '../tick.ts';
 import { TaskSheet } from './task-sheet.tsx';
 import css from './today.module.css';
 
-// More laps than this in a day target and the bar would be dust.
-const TARGET_MAX = 24;
-
 type List = 'next' | 'later' | 'upcoming' | 'done';
 
 export function TodayScreen({ engine, focus, today, settings, app, onReminderSet }: { engine: Engine; focus: Focus; today: Today; settings: Settings; app?: boolean; onReminderSet?: () => void }) {
@@ -49,6 +47,8 @@ export function TodayScreen({ engine, focus, today, settings, app, onReminderSet
   const done = today.done.value;
   const deleted = today.deleted.value;
   const figures = today.figures();
+  // A target held over the top is shown as it is; the first step down brings it to the top.
+  const top = targetTop(settings.all.value.work_ms);
   const state = focus.state.value;
   const view = focus.view();
   // A lap is counting or paused. Start is not offered then: it would end that lap.
@@ -324,7 +324,7 @@ export function TodayScreen({ engine, focus, today, settings, app, onReminderSet
               kind="link"
               onClick={() => {
                 // What is on the list is the plan for the day; with no list, one set of four.
-                if (!figures.target) today.setTarget(Math.min(TARGET_MAX, figures.laps + figures.left_laps || 4));
+                if (!figures.target) today.setTarget(Math.min(top, figures.laps + figures.left_laps || 4));
                 setTargeting(true);
               }}
             >
@@ -341,9 +341,9 @@ export function TodayScreen({ engine, focus, today, settings, app, onReminderSet
                   text={s.today.targetText(figures.target)}
                   less={s.today.targetLess}
                   more={s.today.targetMore}
-                  onLess={() => today.setTarget(Math.max(1, figures.target - 1))}
-                  onMore={() => today.setTarget(Math.min(TARGET_MAX, figures.target + 1))}
-                  top={figures.target >= TARGET_MAX}
+                  onLess={() => today.setTarget(Math.max(1, Math.min(top, figures.target - 1)))}
+                  onMore={() => today.setTarget(Math.min(top, figures.target + 1))}
+                  top={figures.target >= top}
                   floor={figures.target <= 1}
                 />
                 {/* Every tap of the stepper is already kept: this only closes. */}

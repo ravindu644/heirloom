@@ -9,6 +9,9 @@ const MIN = 60000;
 const TOP = { work_ms: LAP_MAX_MS / MIN, short_ms: 60, long_ms: 60 };
 const NAMES = { work_ms: s.settings.lap, short_ms: s.settings.short, long_ms: s.settings.long };
 
+/** The day target's top: 24 laps, and never more laps of the account's length than fit in a day (the schema's `day_target`). */
+export const targetTop = (work_ms: number) => Math.min(24, Math.floor((24 * 60 * MIN) / work_ms));
+
 export type LengthsOf = Record<keyof typeof TOP, number>;
 
 /** A lap, a short break and the long break as three steppers of minutes: the account's in Settings, a task's own in its sheet. */

@@ -81,7 +81,16 @@ export function demoHabits(seed: DemoHabit[], now: () => number = Date.now): Hab
   const days_ = (habit: DemoHabit) => {
     const worked = habitDays({ days: habit.days ?? 127, target: habit.target ?? 1 }, new Map(Object.entries(habit.counts)), DAY);
     const filled = slots(habit);
-    const rounds = filled.map((time, k) => ({ round: k + 1, at: time ? ms(time) : null, checkin: time ? `${habit.id}@${k + 1}@${time}` : null }));
+    // A round with a time can be ticked from half an hour before it, as core has it; one past the day's times is open all day.
+    const reminds = habit.reminds ?? (habit.remind ? [habit.remind] : []);
+    const early = (time: string) => {
+      const at = Math.max(0, Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) - 30);
+      return `${two(Math.floor(at / 60))}:${two(at % 60)}`;
+    };
+    const rounds = filled.map((time, k) => {
+      const opens = reminds[k] ? early(reminds[k]!) : null;
+      return { round: k + 1, at: time ? ms(time) : null, checkin: time ? `${habit.id}@${k + 1}@${time}` : null, opens, open: !opens || ms(opens) <= now() };
+    });
     return { ...worked, today: { ...worked.today, at: filled.filter((time) => time !== null).map(ms).sort((a, b) => a - b), rounds } };
   };
   // Round `round` set to `time`, or emptied with null; today's count follows the filled rounds.
@@ -456,6 +465,7 @@ export function demoSettings(seed: Partial<SettingsView>, marks: Mark[], picked:
     share_task: false,
     rooms_hidden: false,
     rest_days: 0,
+    morning: '07:00',
     ...seed,
   });
   const ringHere = signal(true);

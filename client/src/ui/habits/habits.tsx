@@ -23,6 +23,10 @@ import { useTick } from '../tick.ts';
 import { HabitSheet } from './habit-sheet.tsx';
 import css from './habits.module.css';
 
+// A round whose time has not come and that holds no check-in: it cannot be ticked yet. One already
+// ticked (another device, another clock) can still be taken back.
+const waits = (r: HabitView['today']['rounds'][number]) => !r.open && !r.checkin && r.opens !== null;
+
 /** Its run, or after a miss the days kept: never the miss itself. */
 const run = (habit: HabitView) => (habit.missed ? s.habits.keptOf(habit.kept, habit.of) : s.habits.running(habit.streak, habit.target > 1));
 
@@ -131,13 +135,16 @@ export function HabitsScreen({ focus, habits, onReminderSet, app }: { focus: Foc
               <Fold gap="sm">
                 {list.map((habit) => {
                   const counted = habit.target > 1;
+                  // A once-a-day habit whose time has not come: its box is off and its line says when it opens.
+                  const first = habit.today.rounds[0];
+                  const shut = !counted && !!first && waits(first) ? first.opens : null;
                   return (
                   <div key={habit.id} class={css.row} data-habit={habit.id} data-lift={habit.id}>
                     {/* The control column: a habit done once a day has its box; one done more often, the arrow to its times. */}
                     {counted ? (
                       <Opens id={habit.id} label={s.habits.rounds(habit.today.count, habit.target)} />
                     ) : (
-                      <Check checked={habit.today.done} label={s.habits.check(habit.title)} onChange={() => round(habit, 1, habit.today.done)} />
+                      <Check checked={habit.today.done} label={shut ? s.habits.checkOpens(habit.title, shut) : s.habits.check(habit.title)} off={!!shut} onChange={() => round(habit, 1, habit.today.done)} />
                     )}
                     {/* Everything of the row but its controls opens the habit: this target is laid over the whole row, named by its words. */}
                     <button type="button" class={css.open} data-grip aria-labelledby={`h-${habit.id} hm-${habit.id}`} onClick={(event) => press(habit, event)} />
@@ -150,7 +157,7 @@ export function HabitsScreen({ focus, habits, onReminderSet, app }: { focus: Foc
                       </span>
                       <span class={css.under}>
                         <span class={css.meta} id={`hm-${habit.id}`}>
-                          {[s.habits.plan(habit.days), run(habit)].filter(Boolean).join(', ')}
+                          {[s.habits.plan(habit.days), run(habit), shut && s.habits.opens(shut)].filter(Boolean).join(', ')}
                         </span>
                         {counted && count(habit, css.after)}
                       </span>
@@ -162,9 +169,10 @@ export function HabitsScreen({ focus, habits, onReminderSet, app }: { focus: Foc
                             {habit.today.rounds.map((r) => {
                               const time = habit.reminds[r.round - 1];
                               return (
-                                <Short key={r.round} checked={!!r.checkin} label={s.habits.roundCheck(habit.title, time, r.round)} onChange={() => round(habit, r.round, !!r.checkin)}>
+                                <Short key={r.round} checked={!!r.checkin} label={waits(r) ? s.habits.roundOpens(habit.title, time, r.round, r.opens!) : s.habits.roundCheck(habit.title, time, r.round)} off={waits(r)} onChange={() => round(habit, r.round, !!r.checkin)}>
                                   {time ? <span class={css.time}>{time}</span> : <span class={css.none}>{s.habits.nth(r.round)}</span>}
-                                  {r.at !== null && <small class={css.at}>{s.habits.doneAt(r.at)}</small>}
+                                  {/* Where "done at" stands once ticked: before it can be, when it can. */}
+                                  {r.at !== null ? <small class={css.at}>{s.habits.doneAt(r.at)}</small> : waits(r) && <small class={css.at}>{s.habits.opens(r.opens!)}</small>}
                                 </Short>
                               );
                             })}
