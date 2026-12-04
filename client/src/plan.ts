@@ -2,8 +2,12 @@
 // beside the countdown, the buttons. Kept apart from main.tsx so its words and its cases have
 // a test; a browser test cannot see a phone's notification.
 
+import { GONE } from './core/real.ts';
+import { midnight } from './core/stats.ts';
 import type { TimerState, TimerView } from './core/timer.ts';
+import type { Task } from './core/today.ts';
 import type { Paused, Ring } from './platform/notifier.ts';
+import type { Reminder } from './platform/reminders.ts';
 import { result, ring } from './ui/strings.ts';
 
 export interface PlanFrom {
@@ -42,4 +46,56 @@ export function planFor({ state, view, on, today, lengths, ahead, chosen = null 
       { title: on ? ring.lapOnDone(on.title, on.laps + 1) : ring.lapDone, body: result.take(view.next.phase === 'long' ? lengths.long_ms : lengths.short_ms) }
     : { title: ring.breakOver, body: ring.lapNext };
   return { at: view.ends_at - ahead, ...said, during, push, actions };
+}
+
+/**
+ * The morning note (protocol section 12), one reminder per day that has tasks, at `morning`; none
+ * when it is null. Each day is a key of its own, so a day's note keeps its id while what it says changes.
+ */
+export function morningNotes(days: readonly { day: string; titles: string[]; laps: number }[], morning: string | null): Reminder[] {
+  if (morning === null) return [];
+  return days.map(({ day, titles, laps }) => ({ habit: `morning-${day}`, title: ring.morningTitle(titles.length, laps), body: ring.morningBody(titles), lines: titles, time: morning, days: 127, day, doneToday: false }));
+}
+
+// ponytail: a count no template holds, so it can be found and made a slot again; plan.test.ts fills
+// the templates back and compares them with ring.morningTitle and morningBody.
+const SOME = 97;
+
+/**
+ * The morning note's words as templates, for the phone's service to say them while the page is
+ * away (Words.remind): the same strings as ring.morningTitle and morningBody, cut where a number or
+ * a title goes.
+ */
+export function morningWords(): { tasks: string[]; laps: string[]; titles: string[] } {
+  const tasks = (n: number) => ring.morningTitle(n, 0);
+  const laps = (n: number) => ring.morningTitle(1, n).slice(tasks(1).length);
+  return {
+    tasks: [tasks(1), tasks(SOME).replace(String(SOME), '{t}')],
+    laps: [laps(1), laps(SOME).replace(String(SOME), '{l}')],
+    titles: [ring.morningBody(['{a}']), ring.morningBody(['{a}', '{b}']), ring.morningBody(['{a}', '{b}', ...Array<string>(SOME).fill('')]).replace(String(SOME), '{n}')],
+  };
+}
+
+/**
+ * The task rows the phone's service needs to plan reminders as the page would (Keep.tasks): each
+ * open row, each series' newest as the new day reads it (today.ts roll: done or deleted, it
+ * decides whether the series goes on), and the subtasks of those that are not deleted. A row done
+ * or deleted and left behind changes nothing planned, and a year of a daily task is 365 of them.
+ * plan.test.ts runs today.json's roll and remind cases on this set and on the whole.
+ */
+export function keptRows(tasks: readonly Task[], utcOffsetMin: number): Set<string> {
+  // ponytail: today.ts's series, dayOf and deletedAhead, which it keeps to itself, said again here.
+  const series = (id: string) => id.replace(/-\d{8}$/, '');
+  const dayOf = (t: Task) => /-(\d{4})(\d{2})(\d{2})$/.exec(t.id)?.slice(1).join('-') ?? t.due ?? '';
+  const ahead = (t: Task) => t.deleted !== null && t.deleted !== GONE && t.deleted < midnight(dayOf(t), utcOffsetMin);
+  const newest = new Map<string, Task>();
+  for (const t of tasks) {
+    const held = newest.get(series(t.id));
+    const later = !held || (t.due ?? '') > (held.due ?? '') || ((t.due ?? '') === (held.due ?? '') && t.id > held.id);
+    if (t.parent === null && !ahead(t) && later) newest.set(series(t.id), t);
+  }
+  const kept = new Set<string>();
+  for (const t of tasks) if (t.parent === null && ((t.done === null && t.deleted === null) || newest.get(series(t.id)) === t)) kept.add(t.id);
+  for (const t of tasks) if (t.parent !== null && t.deleted === null && kept.has(t.parent)) kept.add(t.id);
+  return kept;
 }

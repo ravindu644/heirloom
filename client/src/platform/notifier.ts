@@ -102,6 +102,12 @@ export interface Words {
   unsure: string;
   /** The alarm of a call you are in: `body` for your own call, `with` for someone else's. */
   starts: { title: string; body: string; with: string };
+  /**
+   * A task's reminder body, `{time}`, and the morning note's words as ring.morningTitle and
+   * morningBody say them: `tasks` for 1 and `{t}`, `laps` for 1 and `{l}` (none for 0), `titles` for
+   * one `{a}`, two `{a}` `{b}`, and more, `{n}` the rest (plan.ts morningWords).
+   */
+  remind: { task: string; tasks: string[]; laps: string[]; titles: string[] };
   /** The service's own notification. */
   keeping: string;
   channels: { keep: string; rooms: string; bell: string };
@@ -120,11 +126,22 @@ export interface Keep {
   ringing: { sound: Sound; vibrate: boolean; silent: boolean };
   /** settings.auto_break and auto_work: a bell that starts the next phase by itself offers only "Done for now". */
   auto: { break: boolean; work: boolean };
-  /** The tasks Today lists, by id: what the service needs to name a lap started elsewhere. `laps`: their laps' rows, id to outcome. Left out while not in step: the service keeps what it holds. */
-  tasks?: Record<string, { title: string; estimate: number | null; laps: Record<string, string> }>;
+  /**
+   * Every task row, by id, its cells as held (what the TS core reads of them, unchecked: the
+   * service reads them as asTask does): to name a lap started elsewhere, and to plan task reminders
+   * and the morning note while the page is away. `laps`: its laps' rows, id to outcome, on open
+   * rows. A row that plans nothing (plan.ts keptRows) comes as its `done` or `deleted` alone. Left
+   * out while not in step: the service keeps what it holds.
+   */
+  tasks?: Record<string, Partial<Record<(typeof TASK_FIELDS)[number], unknown>> & { laps?: Record<string, string> }>;
+  /** settings.morning: the morning note's time, null for none. */
+  morning?: string | null;
   /** The task Focus would start the next lap on (choice.ts), null for none: a break the service draws carries it as `Actions.task`. */
   chosen?: string | null;
 }
+
+/** The cells of a task row the phone's service keeps (ARCHITECTURE section 6, reminders while the app is closed). */
+export const TASK_FIELDS = ['title', 'estimate', 'due', 'time', 'repeat', 'done', 'deleted', 'parent', 'order'] as const;
 
 /** A plan closer than this to now is a phase already ending, such as a tap on finish: no bell. */
 export const MOMENT_MS = 1000;

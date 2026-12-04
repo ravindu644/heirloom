@@ -15,6 +15,8 @@ export interface Reminder {
   doneToday: boolean;
   /** A task's local due day, `2026-11-26`: the reminder is for that one day. A task done or deleted is left out of the set. */
   day?: string;
+  /** With `day` only: shown in full when the notification is opened, one to a line. The morning note's titles. */
+  lines?: string[];
 }
 
 /** One reminder on one day: when, and the notification id it keeps for as long as it is wanted. */
@@ -25,6 +27,7 @@ export interface Due {
   body: string;
   /** What it is, in full: two dues with the same `sig` are the same notification. */
   sig: string;
+  lines?: string[];
 }
 
 /** How far ahead the phone schedules, in days, today included. */
@@ -39,7 +42,9 @@ export const MAX_DUE = 400;
 /**
  * Reminder ids, apart from the bell (1 and 2), the countdown (7400 running, 7401 paused) and a call (7402). A habit's: 100000 + slot *
  * 16 + the day's number mod 16. A task's, one reminder each: 200000 + slot, a range of its own, so a
- * task can never take a habit's id.
+ * task can never take a habit's id. A repeating series' days are rows of their own, and the morning
+ * note's days are keys of their own (`morning-` and the day): each takes one task slot, and 65536
+ * leaves room for far more than the window holds.
  */
 export const FIRST_ID = 100_000;
 const SLOTS = 4096;
@@ -91,7 +96,7 @@ export function upcoming(reminders: Reminder[], now: number, ahead = AHEAD_DAYS,
       const offset = Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) / 86_400_000);
       const at = date.getTime();
       if (date.getDate() !== Number(day[3]) || offset < 0 || offset >= ahead || at <= since) continue;
-      out.push({ id: FIRST_TASK_ID + taskSlot.get(r.habit)!, at, title: r.title, body: r.body, sig: JSON.stringify([r.habit, at, r.title, r.body]) });
+      out.push({ id: FIRST_TASK_ID + taskSlot.get(r.habit)!, at, title: r.title, body: r.body, ...(r.lines && { lines: r.lines }), sig: JSON.stringify([r.habit, at, r.title, r.body, ...(r.lines ?? [])]) });
       continue;
     }
     for (let d = 0; d < ahead; d++) {

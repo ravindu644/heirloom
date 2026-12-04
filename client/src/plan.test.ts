@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import { IDLE, act, view } from './core/timer.ts';
 import type { TimerState } from './core/timer.ts';
 import { isPaused } from './platform/notifier.ts';
-import { planFor } from './plan.ts';
-import { result } from './ui/strings.ts';
+import { readFileSync } from 'node:fs';
+import { asTask, mornings, plan as lists, roll, timedAhead } from './core/today.ts';
+import { keptRows, morningNotes, morningWords, planFor } from './plan.ts';
+import { result, ring } from './ui/strings.ts';
 
 const MIN = 60000;
 const T0 = Date.UTC(2026, 10, 24, 10);
@@ -111,4 +113,44 @@ test('a lap whose bell has gone and is not yet answered still has its plan, for 
   const ring = plan(state, T0 + 26 * MIN);
   assert.ok(ring && !isPaused(ring));
   assert.equal(ring.at, T0 + 25 * MIN);
+});
+
+test('the morning note: one per day with tasks at the set time, every title in its lines, none when it is off', () => {
+  const days = [{ day: '2026-11-25', titles: ['Viva practice', 'Pointers', 'Laundry'], laps: 5 }, { day: '2026-11-26', titles: ['Pointers'], laps: 0 }];
+  assert.deepEqual(morningNotes(days, null), []);
+  const notes = morningNotes(days, '07:00');
+  assert.deepEqual(notes.map((n) => [n.habit, n.day, n.time, n.lines]), [
+    ['morning-2026-11-25', '2026-11-25', '07:00', ['Viva practice', 'Pointers', 'Laundry']],
+    ['morning-2026-11-26', '2026-11-26', '07:00', ['Pointers']],
+  ]);
+  assert.equal(notes[0]!.title, ring.morningTitle(3, 5));
+  assert.equal(notes[0]!.body, ring.morningBody(days[0]!.titles));
+});
+
+test("the morning note's templates for the phone's service say what the page says, for every count and title", () => {
+  const w = morningWords();
+  const fill = (t: string, slots: Record<string, string>) => t.replace(/\{(\w+)\}/g, (all, k: string) => slots[k] ?? all);
+  const title = (t: number, l: number) => (t === 1 ? w.tasks[0]! : fill(w.tasks[1]!, { t: String(t) })) + (l === 0 ? '' : l === 1 ? w.laps[0]! : fill(w.laps[1]!, { l: String(l) }));
+  const body = (titles: string[]) => fill(w.titles[Math.min(titles.length, 3) - 1]!, { a: titles[0]!, b: titles[1] ?? '', n: String(titles.length - 2) });
+  for (let t = 1; t <= 40; t++) for (let l = 0; l <= 40; l++) assert.equal(title(t, l), ring.morningTitle(t, l));
+  const names = ['Read {b}', 'Gym', '3 more things', 'Essay', 'Laundry'];
+  for (let n = 1; n <= names.length; n++) assert.equal(body(names.slice(0, n)), ring.morningBody(names.slice(0, n)));
+});
+
+test("the rows the phone's service is handed plan what all of them plan, in every roll and remind case", () => {
+  const today = JSON.parse(readFileSync(new URL('../../contracts/fixtures/today.json', import.meta.url), 'utf8'));
+  for (const c of [...today.roll, ...today.remind]) {
+    const all = (c.tasks as ({ id: string } & Record<string, unknown>)[]).map((row) => asTask(row.id, row)!);
+    const kept = keptRows(all, c.utc_offset_min);
+    const some = all.filter((t) => kept.has(t.id));
+    const ids = (ts: { id: string }[]) => ts.map((t) => t.id);
+    for (let d = 0; d < 14; d++) {
+      const day = new Date(Date.parse(c.today) + d * 86400000).toISOString().slice(0, 10);
+      assert.deepEqual(roll(some, day, c.utc_offset_min), roll(all, day, c.utc_offset_min), `${c.name}: roll ${day}`);
+      const [a, b] = [lists(all, day, 0, c.utc_offset_min, c.running ?? null), lists(some, day, 0, c.utc_offset_min, c.running ?? null)];
+      assert.deepEqual([ids(b.today), ids(b.upcoming)], [ids(a.today), ids(a.upcoming)], `${c.name}: lists ${day}`);
+    }
+    assert.deepEqual(timedAhead(some, c.today, 14, c.utc_offset_min), timedAhead(all, c.today, 14, c.utc_offset_min), c.name);
+    assert.deepEqual(mornings(some, c.today, 14, c.utc_offset_min, () => 0), mornings(all, c.today, 14, c.utc_offset_min, () => 0), c.name);
+  }
 });

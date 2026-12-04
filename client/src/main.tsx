@@ -2,14 +2,16 @@ import './old-browsers.ts';
 import { computed, effect, signal, untracked } from '@preact/signals-core';
 import { render } from 'preact';
 import { onFront, setNight, startPlatform } from './platform/index.ts';
-import { heldTaps, isPaused, type Keep } from './platform/notifier.ts';
+import { TASK_FIELDS, heldTaps, isPaused, type Keep } from './platform/notifier.ts';
+import { AHEAD_DAYS } from './platform/reminders.ts';
+import { asTask } from './core/today.ts';
 import { serverChoice, startApp } from './sync/browser.ts';
 import type { Focus } from './sync/focus.ts';
 import { App, Elsewhere } from './ui/app.tsx';
 import { chooseFrom } from './ui/focus/choice.ts';
 import { cameToFront } from './ui/front.ts';
 import { FirstRun } from './ui/welcome.tsx';
-import { planFor } from './plan.ts';
+import { keptRows, morningNotes, morningWords, planFor } from './plan.ts';
 import { clock, result, ring, room } from './ui/strings.ts';
 import { applyTheme, keptTheme } from './ui/theme.ts';
 
@@ -112,12 +114,14 @@ async function start() {
   // The phone's background service keeps step as this device, with the words it says things in
   // while the page is not there (ARCHITECTURE section 6). Sent again when any of it changes; a
   // sign-out sends null, which stops it and wipes what it held.
-  // With the tasks Today lists and their laps' rows, it names a lap started on the laptop as the
-  // page would ("Lap 6, 8 estimated: ..."), not "A lap", and keeps them up to date from the cells
-  // it hears. Read as one string so a second's tick changes nothing; handed over only while in
-  // step, never a copy older than what the service has heard; and 2 s after the last change, so a
-  // title typed in a sheet is not sent at each letter.
+  // With every task row and its laps' rows, it names a lap started on the laptop as the page would
+  // ("Lap 6, 8 estimated: ..."), not "A lap", and plans the task reminders and the morning note
+  // while the page is away, keeping them up to date from the cells it hears. Read as one string
+  // so a second's tick changes nothing; handed over only while in step, never a copy older than
+  // what the service has heard; and 2 s after the last change, so a title typed in a sheet is not
+  // sent at each letter.
   const sessionRows = engine.rows('session');
+  const taskRows = engine.rows('task');
   // Apart from the list, which is made again at every tick of a lap: this walks every row there is.
   const lapsByTask = computed(() => {
     const laps = new Map<string, Record<string, string>>();
@@ -132,8 +136,21 @@ async function start() {
   const listedTasks = computed(() => {
     if (engine.sync.value !== 'in-step') return '';
     const laps = lapsByTask.value;
-    const listed = [...app.today.list.value, ...app.today.upcoming.value];
-    return JSON.stringify(Object.fromEntries(listed.map((t) => [t.id, { title: t.title, estimate: t.estimate, laps: laps.get(t.id) ?? {} }])));
+    // A row with no title is no task yet (asTask). One done or deleted and left behind plans nothing
+    // (keptRows): it goes as its `done` or `deleted` alone, so a title heard for it later does not
+    // read as a new open task. Laps' rows only on open tasks: a lap is named, and counted as left, on those.
+    const tasks = [...taskRows.value].flatMap(([id, row]) => asTask(id, row) ?? []);
+    const kept = keptRows(tasks, -new Date().getTimezoneOffset());
+    const open = new Set(tasks.filter((t) => t.done === null && t.deleted === null).map((t) => t.id));
+    const stub = (row: Record<string, unknown>) => Object.fromEntries((['done', 'deleted'] as const).filter((f) => row[f] != null).map((f) => [f, row[f]]));
+    return JSON.stringify(
+      Object.fromEntries(
+        tasks.map(({ id }) => {
+          const row = taskRows.value.get(id)!;
+          return [id, kept.has(id) ? { ...Object.fromEntries(TASK_FIELDS.map((f) => [f, row[f] ?? null])), laps: open.has(id) ? (laps.get(id) ?? {}) : {} } : stub(row)];
+        }),
+      ),
+    );
   });
   const handed = signal<Keep['tasks'] | undefined>(undefined);
   let handing: ReturnType<typeof setTimeout> | undefined;
@@ -157,6 +174,7 @@ async function start() {
         ringing,
         auto: { break: settings.all.value.auto_break, work: settings.all.value.auto_work },
         tasks: handed.value,
+        morning: settings.all.value.morning,
         chosen: chooseFrom(app.today).chosen?.id ?? null,
         words: {
           bell: bellWords(),
@@ -171,6 +189,7 @@ async function start() {
           starts: { title: ring.callTitle, body: ring.callBody('{room}'), with: ring.callBody('{room}', '{name}') },
           unsent: ring.tapToFinish,
           unsure: ring.tapUnsure,
+          remind: { task: ring.taskBody('{time}'), ...morningWords() },
           keeping: ring.keeping,
           channels: { keep: ring.keepChannel, rooms: ring.roomsChannel, bell: ring.bellChannel },
         },
@@ -179,14 +198,16 @@ async function start() {
   });
   // A habit is reminded on this device at each of its times on the days it is planned: the first
   // time until the first check-in of the day, the second until the second, and so on. A task
-  // with a time is reminded once, at that minute of its day, while it is open. The notifier
-  // keeps what the phone holds equal to this one list.
+  // with a time is reminded once, at that minute of its day, while it is open; a repeating one on
+  // every day its series will have a row, under that row's id. The morning note says what each day
+  // holds, on the phone alone (PRODUCT.md). The notifier keeps what the phone holds equal to this one list.
   effect(() =>
     notifier.reminders([
       ...app.habits.list.value.flatMap((habit) =>
         habit.reminds.map((time, place) => ({ habit: `${habit.id}#${place}`, title: habit.title, body: ring.remindBody, time, days: habit.days, doneToday: habit.today.rounds[place]?.checkin != null })),
       ),
-      ...app.today.timed.value.map((task) => ({ habit: task.id, title: task.title, body: ring.taskBody(task.time), time: task.time, days: 127, day: task.day, doneToday: false })),
+      ...app.today.timed(AHEAD_DAYS).map((task) => ({ habit: task.id, title: task.title, body: ring.taskBody(task.time), time: task.time, days: 127, day: task.day, doneToday: false })),
+      ...(APP ? morningNotes(app.today.mornings(AHEAD_DAYS), settings.all.value.morning) : []),
     ]),
   );
 

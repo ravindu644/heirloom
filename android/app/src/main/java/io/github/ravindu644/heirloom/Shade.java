@@ -18,6 +18,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Calendar;
 import java.util.Iterator;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -124,10 +126,18 @@ final class Shade {
             : String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
     }
 
+    private static final Pattern SLOT = Pattern.compile("\\{(\\w+)\\}");
+
+    // In one pass, as the page's template literals put them: a title that holds "{n}" stays as it is.
     static String fill(String template, String... pairs) {
-        String out = template;
-        for (int i = 0; i + 1 < pairs.length; i += 2) out = out.replace("{" + pairs[i] + "}", pairs[i + 1]);
-        return out;
+        Matcher m = SLOT.matcher(template);
+        StringBuffer out = new StringBuffer();
+        while (m.find()) {
+            String with = m.group();
+            for (int i = 0; i + 1 < pairs.length; i += 2) if (pairs[i].equals(m.group(1))) with = pairs[i + 1];
+            m.appendReplacement(out, Matcher.quoteReplacement(with));
+        }
+        return m.appendTail(out).toString();
     }
 
     /**
@@ -144,7 +154,7 @@ final class Shade {
         return ringFor(s, w, now, offset, auto, null);
     }
 
-    /** `tasks`: the page's tasks by id, { title, estimate, laps: { row id: outcome } }, as learn() keeps them. */
+    /** `tasks`: the task rows by id, their cells and `laps: { row id: outcome }`, as Keep.tasks and learn() hold them. */
     static JSONObject ringFor(JSONObject s, JSONObject w, long now, long offset, JSONObject auto, JSONObject tasks) throws JSONException {
         return ringFor(s, w, now, offset, auto, tasks, null);
     }
@@ -161,18 +171,20 @@ final class Shade {
         // A lap on a task the service knows is said as the page says it: its lap on that task, one
         // more than its rows, less this run's own unless it rang (a stop the run has gone on past).
         JSONObject t = work && tasks != null && s.opt("task") instanceof String ? tasks.optJSONObject(s.optString("task")) : null;
-        if (t != null && t.optBoolean("gone")) t = null;
+        // A task done or deleted is not named: the page would say "Lap N today".
+        Remind.Task row = t == null ? null : Remind.task(s.optString("task"), t);
+        if (row == null || row.done || row.deleted != null) t = null;
         JSONObject named = w.optJSONObject("task");
-        String title = t == null || named == null ? "" : t.optString("title");
+        String title = t == null || named == null ? "" : row.title;
         String n = "";
         if (!title.isEmpty()) {
             JSONObject laps = t.optJSONObject("laps");
             String run = s.optString("run");
             int done = laps == null ? 0 : laps.length() - (laps.has(run) && !"rang".equals(laps.optString(run)) ? 1 : 0);
             n = String.valueOf(done + 1);
-            during = t.isNull("estimate")
+            during = row.estimate == null
                 ? fill(named.optString("lap"), "n", n, "title", title)
-                : fill(named.optString("estimated"), "n", n, "e", String.valueOf(t.optInt("estimate")), "title", title);
+                : fill(named.optString("estimated"), "n", n, "e", String.valueOf(row.estimate), "title", title);
         }
         JSONObject a = w.getJSONObject("actions");
         JSONObject actions = new JSONObject()
@@ -365,7 +377,7 @@ final class Shade {
     static synchronized void heard(Context c, String stamp, JSONObject state) {
         JSONObject h = held(c);
         try {
-            offer(c, stamp, state, ringFor(state, h.optJSONObject("words"), System.currentTimeMillis(), h.optLong("offset"), h.optJSONObject("auto"), h.optJSONObject("tasks"), h.isNull("chosen") ? null : h.optString("chosen")), false);
+            offer(c, stamp, state, ringFor(state, h.optJSONObject("words"), System.currentTimeMillis(), h.optLong("offset"), h.optJSONObject("auto"), h.optJSONObject("rows"), h.isNull("chosen") ? null : h.optString("chosen")), false);
         } catch (JSONException ignored) {
             // Templates missing a part: nothing is drawn from them.
         }
@@ -460,9 +472,12 @@ final class Shade {
         }
         if (k != null) {
             try {
-                for (String key : new String[] { "server", "account", "token", "device", "on", "words", "ringing", "auto", "chosen" }) h.put(key, k.opt(key));
+                for (String key : new String[] { "server", "account", "token", "device", "on", "words", "ringing", "auto", "chosen", "morning" }) h.put(key, k.opt(key));
                 // Left out while the page is not in step: what the service has heard since stands.
-                if (k.has("tasks")) h.put("tasks", k.opt("tasks"));
+                // Under a name of its own: an older build kept Today's tasks alone as `tasks`, and
+                // planned from, they would read as the whole list.
+                h.remove("tasks");
+                if (k.has("tasks")) h.put("rows", k.opt("tasks"));
                 // The page's cursor only starts a fresh one: after that the service reads on from its own.
                 if (h.optLong("cursor") == 0) h.put("cursor", k.optLong("cursor"));
                 // With the service off, nothing but the page will ever take a call back.
@@ -674,7 +689,7 @@ final class Shade {
         JSONObject h = held(c);
         long next = cursor(h.optLong("cursor"), from, to);
         if (next < 0) return false;
-        JSONObject tasks = h.optJSONObject("tasks");
+        JSONObject tasks = h.optJSONObject("rows");
         if (tasks != null) {
             JSONObject pending = h.optJSONObject("pending");
             if (pending == null) {
@@ -688,12 +703,26 @@ final class Shade {
             learn(tasks, pending, cells);
         }
         JSONObject timer = null;
+        boolean reminds = false;
         for (int i = 0; cells != null && i < cells.length(); i++) {
             JSONObject cell = cells.optJSONObject(i);
+            String dataset = cell == null ? "" : cell.optString("dataset");
+            if ("settings".equals(dataset) && "current".equals(cell.optString("row")) && "morning".equals(cell.optString("field"))) {
+                try {
+                    h.put("morning", cell.has("value") ? cell.opt("value") : JSONObject.NULL);
+                } catch (JSONException ignored) {
+                    // put never throws for these values.
+                }
+                reminds = true;
+            }
+            reminds |= "task".equals(dataset) || "session".equals(dataset);
             if (cell == null || !"timer".equals(cell.optString("dataset")) || !"current".equals(cell.optString("row")) || !"state".equals(cell.optString("field"))) continue;
             if (timer == null || cell.optString("stamp").compareTo(timer.optString("stamp")) > 0) timer = cell;
         }
         if (timer != null) heard(c, timer.optString("stamp"), timer.optJSONObject("value"));
+        // A task added or moved on the laptop, a lap done, the note's time changed: with the page
+        // away, nothing else would plan what that changes (ARCHITECTURE section 6). In front, the page plans.
+        if (reminds && tasks != null && !front) remind(c, h, tasks);
         try {
             h.put("cursor", next);
         } catch (JSONException ignored) {
@@ -703,14 +732,39 @@ final class Shade {
         return true;
     }
 
+    private static void remind(Context c, JSONObject h, JSONObject rows) {
+        JSONObject w = h.optJSONObject("words");
+        if (!Remind.plan(c, rows, Remind.morning(h), w == null ? null : w.optJSONObject("remind"))) return;
+        try {
+            h.put("planned", Remind.today(System.currentTimeMillis()));
+        } catch (JSONException ignored) {
+            // put never throws for a string.
+        }
+    }
+
     /**
-     * The page's tasks, kept up to date from a cells frame: a title or an estimate as it is now, a
+     * The fourteen days planned ahead move on with the day, though nothing changes: with the page
+     * away, a day turned since the last plan plans again. Looked at on every frame the service
+     * handles (a ping every 25 s) and when it starts; no alarm of its own.
+     */
+    static synchronized void newDay(Context c) {
+        JSONObject h = held(c);
+        JSONObject rows = h.optJSONObject("rows");
+        if (rows == null || front || !Remind.dayTurned(h, System.currentTimeMillis())) return;
+        remind(c, h, rows);
+        save(c);
+    }
+
+    /** notifier.ts TASK_FIELDS: the cells of a task row kept for naming laps and planning reminders. */
+    static final java.util.List<String> TASK_FIELDS = java.util.Arrays.asList("title", "estimate", "due", "time", "repeat", "done", "deleted", "parent", "order");
+
+    /**
+     * The page's task rows, kept up to date from a cells frame: each of TASK_FIELDS as it is now, a
      * task made elsewhere since, and the rows of laps on them, id to outcome (a `work` row, moved
-     * when its task changes, gone when set aside). A task done or deleted stays as `gone`, so a
-     * title heard after it does not bring it back. A row's `kind` and `task` may come in two frames:
+     * when its task changes, gone when set aside). A row's `kind` and `task` may come in two frames:
      * `pending` holds what is known of it until both are. Taking a row out first keeps one heard
-     * twice, after a read from 0, from counting twice. A lap counted again after being set aside,
-     * or a task opened again, waits for the page.
+     * twice, after a read from 0, from counting twice. A lap counted again after being set aside
+     * waits for the page.
      */
     static void learn(JSONObject tasks, JSONObject pending, JSONArray cells) {
         if (cells == null) return;
@@ -724,10 +778,9 @@ final class Shade {
                 Object value = cell.opt("value");
                 boolean set = value != null && value != JSONObject.NULL;
                 if ("task".equals(cell.optString("dataset"))) {
+                    if (!TASK_FIELDS.contains(field)) continue;
                     JSONObject t = tasks.optJSONObject(row);
-                    if (("done".equals(field) || "deleted".equals(field)) && set) tasks.put(row, new JSONObject().put("gone", true));
-                    if ((!"title".equals(field) && !"estimate".equals(field)) || (t != null && t.optBoolean("gone"))) continue;
-                    if (t == null) tasks.put(row, t = new JSONObject().put("title", "").put("estimate", JSONObject.NULL).put("laps", new JSONObject()));
+                    if (t == null) tasks.put(row, t = new JSONObject().put("laps", new JSONObject()));
                     t.put(field, set ? value : JSONObject.NULL);
                 } else if ("session".equals(cell.optString("dataset"))) {
                     if ("outcome".equals(field) && value instanceof String) outcomes.put(row, value);

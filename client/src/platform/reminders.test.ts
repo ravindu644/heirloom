@@ -111,5 +111,29 @@ describe('upcoming reminders', () => {
       const again = upcoming(set, now + 3_600_000);
       assert.deepEqual(again.filter((d) => d.id >= FIRST_TASK_ID).map((d) => d.id).sort(), tasks.map((d) => d.id).sort());
     });
+
+    it('carries its lines through, and other lines are another notification', () => {
+      const note = { ...task('morning-2026-11-25', '07:00', '2026-11-25'), lines: ['Viva practice', 'Pointers'] };
+      const [due] = upcoming([note], now);
+      assert.deepEqual(due!.lines, ['Viva practice', 'Pointers']);
+      assert.equal(upcoming([task('t1', '15:30', '2026-11-26')], now)[0]!.lines, undefined);
+      // The body may say the same ("A, B and 3 more") while a title in the list changed: sent again.
+      const [renamed] = upcoming([{ ...note, lines: ['Viva practice', 'Pointers, chapter 3'] }], now);
+      assert.equal(renamed!.id, due!.id);
+      assert.notEqual(renamed!.sig, due!.sig);
+    });
+
+    it('a repeating series planned days ahead keeps its id and sig once the day\'s row is written', () => {
+      // Before: Wednesday's and Thursday's rows are planned under the ids they will have. After
+      // the new day writes Wednesday's row, that row is the same reminder, under the same key.
+      const planned = [task('walk-11-25', '18:00', '2026-11-25'), task('walk-11-26', '18:00', '2026-11-26'), { ...task('morning-2026-11-25', '07:00', '2026-11-25'), lines: ['walk'] }];
+      const before = upcoming(planned, now);
+      const after = upcoming(planned, now + 86_400_000);
+      const was = new Map(before.map((d) => [d.sig, d.id]));
+      const kept = after.filter((d) => was.has(d.sig));
+      assert.equal(kept.length, 2);
+      assert.ok(kept.every((d) => was.get(d.sig) === d.id));
+      assert.equal(new Set(before.map((d) => d.id)).size, before.length);
+    });
   });
 });

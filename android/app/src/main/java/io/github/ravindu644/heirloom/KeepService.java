@@ -116,6 +116,7 @@ public class KeepService extends Service {
             return START_NOT_STICKY;
         }
         loop.execute(() -> {
+            Shade.newDay(this);
             JSONObject l = Shade.link(this);
             String who = l.optString("server") + " " + l.optString("token") + " " + l.optString("device");
             if (who.equals(as)) return;
@@ -230,6 +231,7 @@ public class KeepService extends Service {
             return;
         }
         long now = System.currentTimeMillis();
+        Shade.newDay(this);
         switch (m.optString("type")) {
             case "welcome":
                 live = true;

@@ -9,6 +9,7 @@ import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import com.capacitorjs.plugins.localnotifications.LocalNotificationManager;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -30,7 +31,11 @@ public class MainActivity extends BridgeActivity {
         // the task and hands it back when the activity is restored after the process was killed, or
         // reopened from Recents: then the tap is old, and is dropped before the plugin sees it.
         boolean replayed = savedInstanceState != null || (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
-        if (replayed) CountdownPlugin.forget(getIntent());
+        if (replayed) {
+            CountdownPlugin.forget(getIntent());
+            // A reminder's tap too: the morning note's would open Today again.
+            getIntent().removeExtra(LocalNotificationManager.NOTIFICATION_INTENT_KEY);
+        }
         registerPlugin(CountdownPlugin.class);
         super.onCreate(savedInstanceState);
         bars();

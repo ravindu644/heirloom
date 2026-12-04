@@ -12,7 +12,7 @@ import type { Theme } from '../sync/settings.ts';
 import { MOMENT_MS, isPaused } from './notifier.ts';
 import type { Act, Call, Keep, Notifier, Paused, Ring, Timer } from './notifier.ts';
 import { AHEAD_DAYS, MAX_DUE, isReminderId, upcoming } from './reminders.ts';
-import type { Reminder } from './reminders.ts';
+import type { Due, Reminder } from './reminders.ts';
 import { bellOnDemand } from './sound.ts';
 import { createWebNotifier, timer } from './web.ts';
 
@@ -138,12 +138,27 @@ export function createCapacitorNotifier({ alarms, countdown, now, channels, warn
       const want = ok ? upcoming(habits, now(), AHEAD_DAYS, MAX_DUE, today - 1) : [];
       // What Android holds, read back each time: a reminder from an earlier life of the app, or one
       // whose habit is gone, is found by its id range and cancelled.
-      const held = new Map<number, string>();
+      const held = new Map<number, { sig: string; at: unknown }>();
       for (const n of (await alarms.getPending()).notifications) {
-        const sig = (n.extra as { sig?: unknown } | undefined)?.sig;
-        if (isReminderId(n.id) && typeof sig === 'string') held.set(n.id, sig);
+        const extra = n.extra as { sig?: unknown; at?: unknown } | undefined;
+        if (isReminderId(n.id) && typeof extra?.sig === 'string') held.set(n.id, { sig: extra.sig, at: extra.at });
       }
-      const keep = new Set(want.filter((d) => held.get(d.id) === d.sig).map((d) => d.id));
+      // One that has already been shown stays as it was though its words have changed since (a lap
+      // done after the morning note, a title edited): taken out of the shade, it would be lost
+      // unread. The phone's service plans by the same rule (Remind.java).
+      // Under the same key: a slot that moved to another key is that key's no more.
+      const key = (sig: string) => {
+        try {
+          return (JSON.parse(sig) as unknown[])[0];
+        } catch {
+          return undefined;
+        }
+      };
+      const shown = (d: Due) => {
+        const h = held.get(d.id);
+        return typeof h?.at === 'number' && h.at <= now() && d.at <= now() && key(h.sig) === key(d.sig);
+      };
+      const keep = new Set(want.filter((d) => held.get(d.id)?.sig === d.sig || shown(d)).map((d) => d.id));
       const stale = [...held.keys()].filter((id) => !keep.has(id));
       // Never one in the past: the plugin would show it at once.
       const fresh = want.filter((d) => !keep.has(d.id) && d.at > now());
@@ -160,7 +175,11 @@ export function createCapacitorNotifier({ alarms, countdown, now, channels, warn
             body: d.body,
             channelId: 'remind',
             autoCancel: true,
-            extra: { sig: d.sig },
+            // The morning note, the one with lines: its body names one or two titles, opened it
+            // lists them all (BigTextStyle), and a tap opens Today (capacitorNotifier).
+            ...(d.lines && { largeBody: d.lines.join('\n') }),
+            // `at`: when it shows, for the rule above.
+            extra: { sig: d.sig, at: d.at, ...(d.lines && { open: 'today' }) },
             schedule: { at: new Date(d.at), allowWhileIdle: true },
           })),
         });
@@ -328,6 +347,11 @@ export function capacitorNotifier(channels: Channels): Notifier {
   const countdown = plugin();
   // A room's note or call in the shade opens the Room.
   void countdown.addListener('open', () => (location.hash = '#/room'));
+  // The morning note opens Today. The plugin keeps a tap that started the app until this listens.
+  // Other reminders open the app where it was.
+  void LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
+    if ((notification.extra as { open?: unknown } | undefined)?.open === 'today') location.hash = '#/today';
+  });
   return createCapacitorNotifier({
     alarms: LocalNotifications,
     countdown,

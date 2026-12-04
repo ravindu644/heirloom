@@ -368,6 +368,7 @@ describe('keeping step while closed', () => {
     starts: { title: 'The lap together starts', body: '{room}', with: '{room}, with {name}' },
     unsent: 'Tap to open heirloom and do it there.',
     unsure: 'Could not confirm that tap. Open heirloom to check.',
+    remind: { task: 'Planned for {time}.', tasks: ['1 task today', '{t} tasks today'], laps: [', 1 lap', ', {l} laps'], titles: ['{a}', '{a} and {b}', '{a}, {b} and {n} more'] },
     keeping: 'heirloom is keeping in step',
     channels: { keep: 'Keeping in step', rooms: 'Rooms', bell: 'Bell' },
   };
@@ -569,6 +570,50 @@ describe('habit reminders, on the phone', () => {
     await done();
     assert.deepEqual(calls.slice(before), ['cancel', `remove ${ours[0].id}`]);
     assert.equal(reminders(held).filter(([, t]) => t === 'walk?').length, 14);
+  });
+
+  it('the morning note lists every title when opened and its tap opens Today; a task reminder has neither', async () => {
+    const { notifier, done, held } = rig({ remind: 'Reminders' });
+    const task = { habit: 'task-1', title: 'Write the intro', body: '', time: '18:00', days: 127, doneToday: false, day: '2026-11-25' };
+    notifier.reminders([task, { ...task, habit: 'morning-2026-11-25', title: '3 tasks today', time: '07:00', lines: ['Viva practice', 'Pointers', 'Laundry'] }]);
+    await done();
+    const [note, plain] = [...held.values()].sort((a, b) => a.schedule.at - b.schedule.at);
+    assert.equal(note.largeBody, 'Viva practice\nPointers\nLaundry');
+    assert.equal(note.extra.open, 'today');
+    assert.equal(plain.largeBody, undefined);
+    assert.equal(plain.extra.open, undefined);
+  });
+
+  it('one shown under another key on the same id is replaced, not kept', async () => {
+    const { time, notifier, done, held, calls } = rig({ remind: 'Reminders' });
+    const note = { habit: 'morning-2026-11-24', title: '1 task today', body: 'Read', time: '10:30', days: 127, doneToday: false, day: '2026-11-24', lines: ['Read'] };
+    notifier.reminders([note]);
+    await done();
+    const [n] = [...held.values()];
+    // 10:31: what the id holds was shown, but for another key (a slot that moved between keys).
+    time.jump(31 * MIN);
+    held.set(n.id, { ...n, extra: { sig: JSON.stringify(['essay', n.extra.at, 'Essay', 'Planned for 10:30.']), at: n.extra.at } });
+    const before = calls.length;
+    notifier.reminders([note]);
+    await done();
+    assert.deepEqual(calls.slice(before), ['cancel', `remove ${n.id}`]);
+  });
+
+  it('one already shown stays in the shade when its words change after; one still to come is said again', async () => {
+    const { time, notifier, done, held, calls } = rig({ remind: 'Reminders' });
+    const note = (title: string, day = '2026-11-24') => ({ habit: `morning-${day}`, title, body: 'Read', time: '10:30', days: 127, doneToday: false, day, lines: ['Read'] });
+    notifier.reminders([note('1 task today, 4 laps'), note('1 task today, 4 laps', '2026-11-25')]);
+    await done();
+    // 10:31: today's has been shown. A lap is done: both notes now say 3 laps.
+    time.jump(31 * MIN);
+    const before = calls.length;
+    notifier.reminders([note('1 task today, 3 laps'), note('1 task today, 3 laps', '2026-11-25')]);
+    await done();
+    const titles = [...held.values()].map((n) => n.title).sort();
+    assert.deepEqual(titles, ['1 task today, 3 laps', '1 task today, 4 laps']);
+    // Only tomorrow's was replaced: today's was neither cancelled nor taken out of the shade.
+    assert.deepEqual(calls.slice(before).filter((c) => c.startsWith('remove')).length, 1);
+    assert.ok(!calls.slice(before).some((c) => c.includes(String([...held.values()].find((n) => n.title.endsWith('4 laps')).id))));
   });
 
   it('several times a day: a check-in for one place takes only that one out of the shade; a place that goes is cancelled', async () => {
