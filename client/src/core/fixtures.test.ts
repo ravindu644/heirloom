@@ -16,8 +16,8 @@ import type { Race, Session, Stats } from './stats.ts';
 import { streak } from './streak.ts';
 import type { Streak } from './streak.ts';
 import { IDLE, act, view } from './timer.ts';
-import { dayAfter, keyBetween, nextTask, quickAdd, squares } from './today.ts';
-import type { Repeat } from './today.ts';
+import { asTask, dayAfter, keyBetween, nextTask, plan, quickAdd, roll, squares } from './today.ts';
+import type { Repeat, RowCopy } from './today.ts';
 import type { TimerAction, TimerState } from './timer.ts';
 
 // Read from contracts/ itself: a copy here could pass while the server runs something else.
@@ -156,6 +156,7 @@ const today: {
   quick_add: { text: string; expect: { title: string; estimate: number | null } | null }[];
   repeat: { name: string; repeat: Repeat; after: string; expect: string }[];
   next: { name: string; id: string; due: string | null; today: string; repeat: Repeat; expect: { id: string; due: string } }[];
+  roll: { name: string; today: string; utc_offset_min: number; running: string | null; tasks: ({ id: string } & Record<string, unknown>)[]; expect: { writes: RowCopy[]; today: string[]; upcoming?: string[] } }[];
   order: { between: [string | null, string | null][]; inserts: { name: string; at: (number | 'end')[] }[] };
   squares: { name: string; task: string; now: number; state: TimerState; sessions: Session[]; expect: { laps: number; squares: number[] } }[];
 } = load('today.json');
@@ -175,6 +176,21 @@ describe('today.json repeat', () => {
 describe('today.json next', () => {
   for (const c of today.next) {
     it(c.name, () => assert.deepEqual(nextTask(c.id, c.due, c.today, c.repeat), c.expect));
+  }
+});
+
+// The writes applied as a device applies them (a copy, open, of the row it names), then the lists.
+describe('today.json roll', () => {
+  for (const c of today.roll) {
+    it(c.name, () => {
+      const tasks = c.tasks.map((row) => asTask(row.id, row)!);
+      const writes = roll(tasks, c.today, c.utc_offset_min);
+      assert.deepEqual(writes, c.expect.writes);
+      const copies = writes.map(({ id, due, copies, parent }) => ({ ...tasks.find((t) => t.id === copies)!, id, due, parent: parent ?? null, done: null, deleted: null }));
+      const lists = plan([...tasks.filter((t) => !copies.some((copy) => copy.id === t.id)), ...copies], c.today, 0, c.utc_offset_min, c.running);
+      assert.deepEqual(lists.today.map((t) => t.id), c.expect.today);
+      if (c.expect.upcoming) assert.deepEqual(lists.upcoming.map((t) => t.id), c.expect.upcoming);
+    });
   }
 });
 

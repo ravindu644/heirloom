@@ -89,6 +89,12 @@ export interface Engine {
   readonly roleSaid: ReadonlySignal<number>;
   /** How many edits are waiting to be sent. */
   readonly unsent: ReadonlySignal<number>;
+  /**
+   * True once this device has heard everything the server held, at least once since the account
+   * was opened; it stays true when the connection drops. What another device wrote meanwhile is
+   * then here, so a write that copies a row copies its newest values. Left out: no server to hear.
+   */
+  readonly caughtUpOnce?: ReadonlySignal<boolean>;
   /** True while the store refuses writes: edits are held in memory and still sent, but closing the app now could lose them. */
   readonly unsaved: ReadonlySignal<boolean>;
   /** The timer cell, or idle before there is one. Feed it to core/timer.ts `view` with `now()`. */
@@ -278,6 +284,7 @@ export async function createEngine(env: Env): Promise<Engine> {
     });
   const connected = signal(false);
   const caughtUp = signal(false);
+  const caughtUpOnce = signal(false);
   const refused = signal(false);
   // An attempt to reach the server has ended, either way, since this account was opened.
   const tried = signal(false);
@@ -414,7 +421,7 @@ export async function createEngine(env: Env): Promise<Engine> {
     db = null;
     batch(() => {
       for (const set of sets.values()) set.value = new Map();
-      connected.value = caughtUp.value = unsaved.value = false;
+      connected.value = caughtUp.value = caughtUpOnce.value = unsaved.value = false;
       unsent.value = 0;
     });
   }
@@ -470,6 +477,7 @@ export async function createEngine(env: Env): Promise<Engine> {
           connected.value = true;
           tried.value = true;
           caughtUp.value = r.cursor >= r.head;
+          if (caughtUp.value) caughtUpOnce.value = true;
         });
         return pump();
 
@@ -491,7 +499,7 @@ export async function createEngine(env: Env): Promise<Engine> {
         r.cursor = Math.max(r.cursor, msg.to);
         save(r, { cells: kept, outbox: beaten });
         show(kept);
-        if (r.cursor >= r.head) caughtUp.value = true;
+        if (r.cursor >= r.head) caughtUp.value = caughtUpOnce.value = true;
         return pump();
       }
 
@@ -600,6 +608,7 @@ export async function createEngine(env: Env): Promise<Engine> {
       refused.value = false;
       // A device that says it has no network is offline now, not after a socket has failed to say so.
       tried.value = env.online?.() === false;
+      caughtUpOnce.value = false;
       unsent.value = r.outbox.size;
     });
     r.transport.start();
@@ -678,6 +687,7 @@ export async function createEngine(env: Env): Promise<Engine> {
     sync,
     account,
     unsent,
+    caughtUpOnce,
     role,
     roleSaid,
     unsaved,

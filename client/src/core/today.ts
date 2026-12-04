@@ -1,8 +1,8 @@
 // The rules behind the Today screen: contracts/protocol.md section 12.
 
 import type { Session } from './stats.ts';
-import { KEPT_MS, asDeleted, isDay, isLength, isMoment, isTime } from './real.ts';
-import { fill, localDay } from './stats.ts';
+import { GONE, KEPT_MS, asDeleted, isDay, isLength, isMoment, isTime } from './real.ts';
+import { fill, localDay, midnight } from './stats.ts';
 import { weekday } from './streak.ts';
 import { view } from './timer.ts';
 import type { TimerState } from './timer.ts';
@@ -102,7 +102,62 @@ export function dayAfter(repeat: Repeat, day: string): string {
 export function nextTask(id: string, due: string | null, today: string, repeat: Repeat): { id: string; due: string } {
   // Days missed are not owed: counted from today when the task was due before it.
   const next = dayAfter(repeat, due !== null && due > today ? due : today);
-  return { id: `${id.replace(/-\d{8}$/, '')}-${next.replaceAll('-', '')}`, due: next };
+  return { id: rowFor(id, next), due: next };
+}
+
+/** The series a row is of: its id without a `-` and eight digits at the end. */
+const series = (id: string) => id.replace(/-\d{8}$/, '');
+
+/** The id of the series' row for `day`: `task-read-20261125`. */
+const rowFor = (id: string, day: string) => `${series(id)}-${day.replaceAll('-', '')}`;
+
+// The day a row was made for: the one in its id, or the first row's `due`. A row moved to another
+// day keeps it, so moving today's row to tomorrow does not bring yesterday's back.
+function dayOf(t: Task): string {
+  const made = /-(\d{4})(\d{2})(\d{2})$/.exec(t.id);
+  return made ? `${made[1]}-${made[2]}-${made[3]}` : (t.due ?? '');
+}
+
+// Deleted before the day it was made for began: only an older build's Undo of a tick did that,
+// to a next row it had made at once. It is no day taken off; the series reads as if it were not there.
+const deletedAhead = (t: Task, utcOffsetMin: number) => t.deleted !== null && t.deleted !== GONE && t.deleted < midnight(dayOf(t), utcOffsetMin);
+
+/** A row to write for a series' day: its id, its day (none for a subtask), the row it copies, and the new row it is a subtask of. */
+export type RowCopy = { id: string; due: string | null; copies: string; parent?: string };
+
+// The series' row for `day`, copied from `of`, then each of `of`'s subtasks that is not deleted,
+// in order, copied open under it: a checklist starts each day unticked.
+function seriesRow(of: Task, tasks: readonly Task[], day: string): RowCopy[] {
+  const id = rowFor(of.id, day);
+  const subtasks = tasks.filter((t) => t.parent === of.id && t.deleted === null).sort(byOrder);
+  return [{ id, due: day, copies: of.id }, ...subtasks.map((sub) => ({ id: rowFor(sub.id, day), due: null, copies: sub.id, parent: id }))];
+}
+
+/**
+ * What a new day writes (protocol section 12, "A new day"): for each series whose newest row,
+ * done or not, repeats and is not deleted, the series' row for the latest day its rule has
+ * allowed since that row's own. Only the latest: days missed are not owed. A newest row deleted
+ * ends the series. Where the day's row is held deleted ahead it is written again, and the device
+ * clears its `deleted`; held any other way, nothing.
+ */
+export function roll(tasks: readonly Task[], today: string, utcOffsetMin: number): RowCopy[] {
+  // A row with no day is older than any with one; ties go to the greater id.
+  const newer = (a: Task, b: Task) => (a.due ?? '') > (b.due ?? '') || ((a.due ?? '') === (b.due ?? '') && a.id > b.id);
+  const newest = new Map<string, Task>();
+  for (const t of tasks) {
+    const held = newest.get(series(t.id));
+    // A subtask is no series of its own: it comes along with its parent's.
+    if (t.parent === null && !deletedAhead(t, utcOffsetMin) && (!held || newer(t, held))) newest.set(series(t.id), t);
+  }
+  const ids = new Map(tasks.map((t) => [t.id, t]));
+  return [...newest.values()].flatMap((t) => {
+    if (!t.repeat || t.deleted !== null) return [];
+    // The latest day on or before today that the rule allows: from a week back, step by step.
+    let day = dayAfter(t.repeat, new Date(Date.parse(today) - 7 * DAY_MS).toISOString().slice(0, 10));
+    for (let next = dayAfter(t.repeat, day); next <= today; next = dayAfter(t.repeat, day)) day = next;
+    const held = ids.get(rowFor(t.id, day));
+    return (t.due === null || day > t.due) && (!held || deletedAhead(held, utcOffsetMin)) ? seriesRow(t, tasks, day) : [];
+  });
 }
 
 const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
@@ -181,23 +236,44 @@ export function moveKeys(siblings: readonly Pick<Task, 'id' | 'order'>[], id: st
 export const byOrder = (a: Pick<Task, 'order' | 'id'>, b: Pick<Task, 'order' | 'id'>): number =>
   a.order !== b.order ? (a.order < b.order ? -1 : 1) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
-/** The lists of the Today screen for one local day. Subtasks are under their parent's id, and in no list. */
+/**
+ * The lists of the Today screen for one local day. Subtasks are under their parent's id, and in no list.
+ * `running` is the task a lap is running or paused on: a row the new day has passed stays on Today while it does.
+ */
 export function plan(
   tasks: readonly Task[],
   day: string,
   now: number,
   utcOffsetMin: number,
+  running: string | null = null,
 ): { today: Task[]; upcoming: Task[]; done: Task[]; deleted: Task[]; subtasks: Map<string, Task[]> } {
   const top = tasks.filter((t) => t.parent === null);
-  const open = top.filter((t) => t.done === null && t.deleted === null);
+  // The latest day up to today that each series has a row for, deleted or not. A row of the
+  // series made for a day before it is passed: the series has moved on, its laps stay where they ran.
+  const reached = new Map<string, string>();
+  for (const t of top) {
+    if (deletedAhead(t, utcOffsetMin)) continue;
+    const at = dayOf(t);
+    if (at && at <= day && at > (reached.get(series(t.id)) ?? '')) reached.set(series(t.id), at);
+  }
+  const passed = (t: Task) => t.id !== running && (reached.get(series(t.id)) ?? '') > dayOf(t);
+  const open = top.filter((t) => t.done === null && t.deleted === null && !passed(t));
+  const today = open.filter((t) => t.due === null || t.due <= day).sort(byOrder);
+  // Of a series, one row at a time: none on Upcoming while one is on Today, else its earliest.
+  // The next row a tick made, and its Undo left, waits out of sight for its day.
+  const later = open.filter((t) => t.due !== null && t.due > day);
+  const first = new Map<string, Task>(today.map((t) => [series(t.id), t]));
+  for (const t of later.toSorted((a, b) => (a.due !== b.due ? (a.due! < b.due! ? -1 : 1) : a.id < b.id ? -1 : 1))) {
+    if (!first.has(series(t.id))) first.set(series(t.id), t);
+  }
   const subtasks = new Map<string, Task[]>();
   for (const t of tasks.toSorted(byOrder)) {
     if (t.parent !== null && t.deleted === null) subtasks.set(t.parent, [...(subtasks.get(t.parent) ?? []), t]);
   }
   return {
-    today: open.filter((t) => t.due === null || t.due <= day).sort(byOrder),
+    today,
     // In the person's order, as Today is: the day is what a row says, not where it stands.
-    upcoming: open.filter((t) => t.due !== null && t.due > day).sort(byOrder),
+    upcoming: later.filter((t) => first.get(series(t.id)) === t).sort(byOrder),
     done: top
       .filter((t) => t.deleted === null && t.done !== null && localDay(t.done, utcOffsetMin) === day)
       .sort((a, b) => a.done! - b.done! || byOrder(a, b)),

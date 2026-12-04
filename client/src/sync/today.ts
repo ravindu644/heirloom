@@ -4,12 +4,11 @@
 
 import { batch, computed, effect, signal, untracked } from '@preact/signals-core';
 import type { ReadonlySignal } from '@preact/signals-core';
-import { follows } from '../core/hlc.ts';
+import { midnight } from '../core/stats.ts';
 import { GONE, isDay, isLength, isTime } from '../core/real.ts';
-import { localDay } from '../core/stats.ts';
 import { view } from '../core/timer.ts';
-import { ESTIMATE_MAX, asRepeat, asTask, byOrder, keyBetween, moveKeys, nextTask, plan, plannedLeft, plannedLeftMs, quickAdd, squares, upNext } from '../core/today.ts';
-import type { Repeat, Task } from '../core/today.ts';
+import { ESTIMATE_MAX, asRepeat, asTask, byOrder, keyBetween, moveKeys, plan, plannedLeft, plannedLeftMs, quickAdd, roll, squares, upNext } from '../core/today.ts';
+import type { Repeat, RowCopy, Task } from '../core/today.ts';
 import { LAP_MAX_MS, createCounts, lapLengths } from './counts.ts';
 import { createDay } from './day.ts';
 import type { Engine, Row } from './engine.ts';
@@ -98,6 +97,7 @@ export interface TaskEdit {
   when?: string | null;
   /** `15:30`, or null for none. On a task with no day it sets the day to today as well. */
   time?: string | null;
+  /** On a task with no day, or a day gone by, it sets the day to today as well. */
   repeat?: Repeat;
   /** The task's own lap length in ms, a second to `LAP_MAX_MS`, or null for the account's. */
   work_ms?: number | null;
@@ -139,7 +139,7 @@ export interface Today {
   add(text: string): string | null;
   edit(id: string, fields: TaskEdit): void;
   /**
-   * Done or not done. A repeating task done makes the next one of its series. Done while a lap
+   * Done or not done: this row alone, a repeating one too (the new day brings its next). Done while a lap
    * is running or paused on the task ends that lap as Focus's stop does, in the same write; a
    * lap whose bell has gone is left alone. Not done again within the ten seconds of that stop,
    * with the timer untouched since, puts the lap back too. A subtask ends nothing.
@@ -215,7 +215,6 @@ export const projectViews = (rows: ReadonlyMap<string, Row>): ProjectView[] =>
     .sort(byOrder)
     .map(({ id, name, color }) => ({ id, name, color }));
 
-const sameRule = (a: Repeat, b: Repeat) => a?.every === b?.every && (a?.every !== 'week' || a.days === (b as typeof a).days);
 
 /** `close()` stops the midnight and lap timers: for tests and for Node, where a waiting timer keeps the process alive. */
 export function createToday(engine: Engine, env: TodayEnv): Today & { close(): void } {
@@ -274,10 +273,10 @@ export function createToday(engine: Engine, env: TodayEnv): Today & { close(): v
     const project = new Map(projects.map((p) => [p.id, p]));
 
     const tasks = held.value;
-    const lists = plan([...tasks.values()], today, now, env.utcOffsetMin());
     // The timer is on a lap for a task only until that lap rings. After the bell the task is
     // like any other in the list, so the top of the plan decides what the next lap is for.
     const lapOn = state.phase === 'work' && !view(state, now).over ? state.task : null;
+    const lists = plan([...tasks.values()], today, now, env.utcOffsetMin(), lapOn);
     const sessions = counts.live(state, now);
 
     const show = (t: Task): TaskView => ({
@@ -333,18 +332,38 @@ export function createToday(engine: Engine, env: TodayEnv): Today & { close(): v
     return moveKeys(rows, id, rows[after + 1]?.id ?? null);
   }
 
-  // The next task of the series is still exactly the copy that was made: nobody has edited it,
-  // moved it, broken it down, or run a lap on it. Only then is it ours to take away or bring back.
-  function untouched(next: Task, of: Task, due: string): boolean {
-    const copied = next.project === of.project && next.title === of.title && next.notes === of.notes && next.estimate === of.estimate;
-    const lengths = next.work_ms === of.work_ms && next.short_ms === of.short_ms && next.long_ms === of.long_ms;
-    // Its place is the one it was made with when its key and its day are still the two cells of that one write, one after the other.
-    const [key, day] = [engine.stamp('task', next.id, 'order'), engine.stamp('task', next.id, 'due')];
-    const unmoved = key !== undefined && day !== undefined && follows(key, day);
-    const placed = lengths && next.when === of.when && next.time === of.time && unmoved && sameRule(next.repeat, of.repeat) && next.due === due;
-    const used = next.done !== null || model.peek().lists.subtasks.has(next.id) || engine.timer.peek().task === next.id;
-    return copied && placed && !used && !counts.sessions.peek().some((s) => s.task === next.id);
+  // Writes what core's `roll` names: each day's row copied, and its subtasks copied open under
+  // it. No one's act: every cell is stamped at the midnight that began its day, so any edit a
+  // person makes that day wins; counter 1 once this device has heard the server, so a copy made
+  // knowing everything wins over one an offline device made before it heard anything.
+  function copyRows(rows: readonly RowCopy[]) {
+    const tasks = held.peek();
+    const counter = engine.caughtUpOnce?.peek() ? 1 : 0;
+    let at = 0;
+    for (const { id, due, copies, parent } of rows) {
+      const { project, title, notes, estimate, repeat, when, time, work_ms, short_ms, long_ms, order } = tasks.get(copies)!;
+      // A subtask follows its row, which comes first: the same midnight.
+      if (due !== null) at = midnight(due, env.utcOffsetMin());
+      const fields: Record<string, unknown> = parent ? { title, notes, estimate, order, parent } : { project, title, notes, estimate, repeat, when, time, work_ms, short_ms, long_ms, order, due };
+      // Held already, it is a row an older build's Undo deleted ahead of its day: it comes back.
+      if (!parent && tasks.has(id)) fields.deleted = null;
+      engine.write('task', id, fields, at, counter);
+    }
   }
+
+  // A new day moves each repeating series on (protocol section 12, "A new day"): at load and when
+  // the day turns, once per account and day. Only after this device has heard the server once
+  // since it opened: copied before, a row would carry values another device has since changed,
+  // and its fresh stamps would win over theirs. Offline there is nothing more to hear.
+  let rolled = '';
+  const stopRoll = effect(() => {
+    const at = `${engine.account.value?.account} ${day.value}`;
+    const sync = engine.sync.value;
+    const heard = engine.caughtUpOnce?.value ?? sync === 'in-step';
+    if (at === rolled || !(heard || sync === 'offline') || sync === 'signed-out') return;
+    rolled = at;
+    untracked(() => batch(() => copyRows(roll([...held.peek().values()], day.peek(), env.utcOffsetMin()))));
+  });
 
   // The idle timer cell written by the stop that the last done made, and the task it was for.
   // While that cell stands, taking the done back asks Focus to take the stop back, and Focus
@@ -418,6 +437,13 @@ export function createToday(engine: Engine, env: TodayEnv): Today & { close(): v
       // all, on whatever day is picked next week. Only a time this build reads: another value is not ours to rewrite.
       if (write.due === null && t.time !== null) write.time = null;
       if (repeat !== undefined) write.repeat = asRepeat(repeat);
+      // Given a repeat it had none of, with no day or a day gone by, it is today's: else the new
+      // day would move it on at once. A rule changed on a row that already repeats keeps its day.
+      const dueThen = 'due' in write ? write.due : t.due;
+      if (write.repeat && !t.repeat && t.parent === null && due === undefined && (dueThen === null || (dueThen as string) < dayNow())) {
+        if (day.peek() !== dayNow()) turn();
+        write.due = dayNow();
+      }
       // A lap no longer than the longest there is, a break as settings takes one; null gives the length back to the account.
       for (const name of ['work_ms', 'short_ms', 'long_ms'] as const) {
         const length = fields[name];
@@ -441,13 +467,13 @@ export function createToday(engine: Engine, env: TodayEnv): Today & { close(): v
       const t = task(id);
       if (!t || (t.done !== null) === done) return;
       const now = engine.now();
-      const { tasks } = model.peek();
       const state = engine.timer.peek();
       // The work is finished, so the lap on it is: left counting, it read as a lap for nothing.
       // Not once its bell has gone: that lap rang, and its break is still offered.
       const lapOn = done && t.parent === null && state.phase === 'work' && state.task === id && !view(state, now).over;
       const lapBack = !done && ended?.task === id && ended.stamp === timerStamp();
-      // One turn, so one store transaction: the task done, the lap it ends, and the whole next one of its series.
+      // One turn, so one store transaction: the task done and the lap it ends. A repeating row is
+      // marked alone: the new day writes the series' next row when its day comes.
       batch(() => {
         engine.write('task', id, { done: done ? now : null });
         if (lapOn && env.focus) {
@@ -455,28 +481,6 @@ export function createToday(engine: Engine, env: TodayEnv): Today & { close(): v
           ended = { task: id, stamp: timerStamp() };
         }
         if (lapBack) env.focus?.undo();
-        if (!t.repeat || t.parent !== null) return;
-        // Undoing finds the row by the day the task was done on, which may not be today any more.
-        let next = nextTask(id, t.due, done ? dayNow() : localDay(t.done!, env.utcOffsetMin()), t.repeat);
-        // A row carried to an earlier day keeps the id of the day it was made for, so the day
-        // after may be a day the series has had already: this very row, or one done before it.
-        // The next is then the first day it has not had. Without this the id is taken, nothing
-        // is written, and the series ends without a word.
-        const doneAt = done ? now : t.done!;
-        const had = (row: Task | undefined) => row !== undefined && (row.id === id || (row.done !== null && row.done <= doneAt));
-        while (had(tasks.get(next.id))) next = nextTask(id, next.due, next.due, t.repeat);
-        const held = tasks.get(next.id);
-        if (!held) {
-          if (!done) return;
-          const { project, title, notes, estimate, repeat, when, time, work_ms, short_ms, long_ms } = t;
-          // Its day is after today, so it stands by its day in Upcoming. `order` then `due`, last: `untouched` reads that pair.
-          for (const [row, order] of byDay(next.id, next.due)) {
-            if (row !== next.id) engine.write('task', row, { order });
-            else engine.write('task', row, { project, title, notes, estimate, repeat, when, time, work_ms, short_ms, long_ms, order, due: next.due });
-          }
-        } else if ((held.deleted === null) !== done && untouched(held, t, next.due)) {
-          engine.write('task', next.id, { deleted: done ? null : now });
-        }
       });
     },
 
@@ -576,6 +580,7 @@ export function createToday(engine: Engine, env: TodayEnv): Today & { close(): v
     },
 
     close() {
+      stopRoll();
       stopPulse();
       cancelPulse();
       clock.close();

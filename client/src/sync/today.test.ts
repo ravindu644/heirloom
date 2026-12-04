@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { follows, stampCounter, stampMs } from '../core/hlc.ts';
+import { stampCounter, stampMs } from '../core/hlc.ts';
 import { GONE, isMoment } from '../core/real.ts';
 import type { Write } from '../store/store.ts';
 import { T0 } from './fakes.ts';
@@ -421,15 +421,14 @@ describe('the lists', () => {
   it('a day that is not on the calendar, or a time no clock could show, reads as unset: nothing walks off into it', async () => {
     const w = world();
     const d = await w.device('a');
+    // Opened first, so the new day's pass is over before these land: a repeat with no day is moved on by it.
+    void d.today;
     d.engine.write('task', 't1', { title: 'the 45th of the 13th month', due: '2026-13-45', repeat: { every: 'day' }, order: 'V' });
     d.engine.write('task', 't2', { title: 'the 31st of February', due: '2026-02-31', order: 'W' });
     d.engine.write('task', 't3', { title: 'done in the year three billion', done: 1e20, order: 'X' });
     assert.deepEqual(open(d), ['the 45th of the 13th month', 'the 31st of February', 'done in the year three billion']);
     assert.deepEqual(d.today.list.value.map((t) => [t.due, t.done, t.deleted]), Array(3).fill([null, false, null]));
     assert.deepEqual(d.today.done.value, []);
-    // Marking the repeating one done makes its next from today, not from the day that was never real.
-    d.today.setDone('t1', true);
-    assert.equal(d.today.upcoming.value[0]?.due, TOMORROW);
     d.today.edit('t2', { due: '2026-02-31' });
     assert.equal(d.engine.rows('task').value.get('t2')?.due, '2026-02-31', 'and such a day is never written from here');
   });
@@ -836,32 +835,34 @@ describe('repeating tasks', () => {
   async function daily(w: ReturnType<typeof world>, name = 'a') {
     const d = await w.device(name);
     const id = d.today.add('read ~2')!;
-    d.today.edit(id, { repeat: { every: 'day' }, when: 'after dinner', notes: 'K&R' });
+    d.today.edit(id, { repeat: { every: 'day' }, when: 'after dinner', notes: 'K&R', time: '18:00', work_ms: 60 * MIN, long_ms: 30 * MIN });
     await d.settle();
     return { d, id };
   }
 
-  it('done makes the next one of the series: the whole row and the done mark in one store transaction', async () => {
+  it('done marks that row alone, in one cell; the next day the series\' row comes, every field copied, at 0 laps', async () => {
     const w = world();
-    const log: Write[] = [];
-    const d = await w.device('a', { log });
-    const id = d.today.add('read ~2')!;
-    d.today.edit(id, { repeat: { every: 'day' }, when: 'after dinner', notes: 'K&R' });
-    await d.settle();
-    log.length = 0;
+    const { d, id } = await daily(w);
+    const before = d.engine.cells();
     d.today.setDone(id, true);
-    await d.engine.saved();
-    assert.equal(log.length, 1);
+    assert.deepEqual(d.engine.cells().filter((c) => !before.some((b) => b.stamp === c.stamp && b.row === c.row && b.field === c.field)).map((c) => [c.row, c.field]), [[id, 'done']]);
+    assert.deepEqual(d.today.upcoming.value, []);
+    assert.deepEqual(titles(d.today.done.value), ['read']);
+    // Undone, it is open again, and nothing else was written.
+    d.today.setDone(id, false);
+    assert.deepEqual(open(d), ['read']);
+    d.today.setDone(id, true);
+    w.time.advance(14 * HOUR);
     const next = `${id}-20261125`;
     assert.deepEqual(row(d, next), {
-      id: next, project: null, title: 'read', notes: 'K&R', estimate: 2, repeat: { every: 'day' }, when: 'after dinner', time: null, work_ms: null, short_ms: null, long_ms: null, order: 'V', due: TOMORROW,
+      id: next, project: null, title: 'read', notes: 'K&R', estimate: 2, repeat: { every: 'day' }, when: 'after dinner', time: '18:00', work_ms: 60 * MIN, short_ms: null, long_ms: 30 * MIN, order: 'V', due: TOMORROW,
     });
-    assert.deepEqual(titles(d.today.done.value), ['read']);
-    assert.deepEqual(titles(d.today.upcoming.value), ['read']);
-    assert.equal(d.today.upcoming.value[0]!.laps, 0, 'the laps stay with the day they were run');
+    assert.deepEqual(d.today.list.value.map((t) => [t.id, t.laps]), [[next, 0]]);
+    assert.deepEqual(d.today.timed.value, [{ id: next, title: 'read', day: TOMORROW, time: '18:00' }]);
+    assert.deepEqual(d.today.list.value[0]?.lengths, { work_ms: 60 * MIN, short_ms: null, long_ms: 30 * MIN });
   });
 
-  it('marked done on two devices offline: one next row, the same on both', async () => {
+  it('marked done on two devices offline: the next day one row, the same on both', async () => {
     const w = world();
     const { d: a, id } = await daily(w);
     const b = await w.device('b');
@@ -871,227 +872,211 @@ describe('repeating tasks', () => {
     a.today.setDone(id, true);
     w.time.advance(5 * MIN);
     b.today.setDone(id, true);
+    w.time.advance(DAY);
     w.exchange(a, b);
-    assert.deepEqual(titles(a.today.upcoming.value), ['read']);
-    assert.deepEqual(titles(b.today.upcoming.value), ['read']);
+    for (const d of [a, b]) assert.deepEqual(d.today.list.value.map((t) => t.id), [`${id}-20261125`]);
     assert.equal(a.engine.rows('task').value.size, 2);
     assert.deepEqual(w.sorted(a.engine), w.sorted(b.engine));
   });
 
-  it('done, undone, done again: the next one goes and comes back, and is never two', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    d.today.setDone(id, true);
-    assert.deepEqual(titles(d.today.upcoming.value), ['read']);
-    d.today.setDone(id, false);
-    assert.deepEqual(open(d), ['read']);
-    assert.deepEqual(titles(d.today.upcoming.value), []);
-    assert.equal(typeof row(d, `${id}-20261125`)?.deleted, 'number');
-    d.today.setDone(id, true);
-    assert.deepEqual(titles(d.today.upcoming.value), ['read']);
-    assert.equal(row(d, `${id}-20261125`)?.deleted, null);
-    assert.equal(d.engine.rows('task').value.size, 2);
-    // Doing what is already done changes nothing.
-    const cells = d.engine.cells();
-    d.today.setDone(id, true);
-    assert.deepEqual(d.engine.cells(), cells);
-  });
-
-  it('undone does not take away a next one the person has since edited', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    d.today.setDone(id, true);
-    d.today.edit(`${id}-20261125`, { title: 'read chapter 2' });
-    d.today.setDone(id, false);
-    assert.deepEqual(titles(d.today.upcoming.value), ['read chapter 2']);
-    assert.equal(row(d, `${id}-20261125`)?.deleted, undefined);
-  });
-
-  it('a repeat carries its time: the next one is at the same time on its own day, and a next one whose time was changed is the person\'s', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    d.today.edit(id, { time: '18:00' });
-    d.today.setDone(id, true);
-    const next = `${id}-20261125`;
-    assert.equal(row(d, next)?.time, '18:00');
-    assert.deepEqual(d.today.upcoming.value.map((t) => [t.due, t.time]), [[TOMORROW, '18:00']]);
-    assert.deepEqual(d.today.timed.value, [{ id: next, title: 'read', day: TOMORROW, time: '18:00' }]);
-    // Untouched, it goes when the done is taken back, and comes back with it.
-    d.today.setDone(id, false);
-    assert.deepEqual(titles(d.today.upcoming.value), []);
-    d.today.setDone(id, true);
-    // Moved to another time, it is the person's own, and stays.
-    d.today.edit(next, { time: '19:30' });
-    d.today.setDone(id, false);
-    assert.deepEqual(d.today.upcoming.value.map((t) => t.time), ['19:30']);
-    assert.equal(row(d, next)?.deleted, null);
-  });
-
-  it('a repeating task carried into today and done: the next is the first day the series has not had, not the day it was carried from, and the series goes on', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    // Ahead of itself: today's done, and tomorrow's done today as well. The one for the 26th is in Upcoming.
-    d.today.setDone(id, true);
-    w.time.advance(MIN);
-    d.today.setDone(`${id}-20261125`, true);
-    w.time.advance(MIN);
-    assert.deepEqual(d.today.upcoming.value.map((t) => [t.id, t.due]), [[`${id}-20261126`, '2026-11-26']]);
-    // Carried into today, and done too. The day after today has its row, done; the day after that is this very row.
-    const carried = `${id}-20261126`;
-    d.today.moveToToday(carried, null);
-    w.time.advance(MIN);
-    d.today.setDone(carried, true);
-    assert.deepEqual(d.today.upcoming.value.map((t) => [t.id, t.due, t.title]), [[`${id}-20261127`, '2026-11-27', 'read']]);
-    assert.deepEqual(titles(d.today.done.value), ['read', 'read', 'read']);
-    // Taken back, the one it made goes; done again, it is back, and never two.
-    d.today.setDone(carried, false);
-    assert.deepEqual(d.today.upcoming.value, []);
-    assert.equal(row(d, `${id}-20261125`)?.deleted, undefined, 'the one that was done before it is not this done\'s to take away');
-    d.today.setDone(carried, true);
-    assert.deepEqual(d.today.upcoming.peek().map((t) => t.id), [`${id}-20261127`]);
-    // And the series goes on from there.
-    w.time.advance(3 * DAY);
-    d.today.setDone(`${id}-20261127`, true);
-    assert.deepEqual(d.today.upcoming.peek().map((t) => t.due), ['2026-11-28']);
-  });
-
-  it('a weekly task carried in from next week and done today: the next is the week after, not the day it was carried from', async () => {
-    const w = world();
-    const d = await w.device('a');
-    const id = d.today.add('review the week')!;
-    // Tuesdays. Done today, so next Tuesday's is in Upcoming; that one is carried into today and done as well.
-    d.today.edit(id, { repeat: { every: 'week', days: 2 } });
-    d.today.setDone(id, true);
-    const next = `${id}-20261201`;
-    assert.deepEqual(d.today.upcoming.value.map((t) => [t.id, t.due]), [[next, '2026-12-01']]);
-    w.time.advance(MIN);
-    d.today.moveToToday(next, null);
-    d.today.setDone(next, true);
-    assert.deepEqual(d.today.upcoming.value.map((t) => [t.id, t.due]), [[`${id}-20261208`, '2026-12-08']]);
-  });
-
-  it('undone does not reach past a next one that was done since: the one after it belongs to that done', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    d.today.setDone(id, true);
-    w.time.advance(MIN);
-    d.today.setDone(`${id}-20261125`, true);
-    assert.deepEqual(d.today.upcoming.value.map((t) => t.id), [`${id}-20261126`]);
-    d.today.setDone(id, false);
-    assert.deepEqual(d.today.upcoming.value.map((t) => t.id), [`${id}-20261126`]);
-    assert.equal(row(d, `${id}-20261125`)?.deleted, undefined);
-  });
-
-  it('the next of a repeat stands by its day in Upcoming, between what is due before it and after', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    const [soon, far] = ['due tomorrow', 'due next week'].map((t) => d.today.add(t)!);
-    d.today.edit(far!, { due: '2026-12-01' });
-    d.today.edit(soon!, { due: TOMORROW });
-    // Its own place in Today is the last: its key is no guide to where its next one belongs.
-    d.today.add('another of today');
-    d.today.move(id, null);
-    assert.ok(row(d, id)!.order! > row(d, far!)!.order!);
-    d.today.setDone(id, true);
-    assert.deepEqual(d.today.upcoming.value.map((t) => [t.title, t.due]), [['due tomorrow', TOMORROW], ['read', TOMORROW], ['due next week', '2026-12-01']]);
-    // Taken back while it stands where it was made, it goes; done again, it is back.
-    d.today.setDone(id, false);
-    assert.deepEqual(titles(d.today.upcoming.value), ['due tomorrow', 'due next week']);
-    d.today.setDone(id, true);
-    assert.deepEqual(titles(d.today.upcoming.value), ['due tomorrow', 'read', 'due next week']);
-  });
-
-  it('the cells of one write are stamps one after another though the clock moves on between fields: the next copy made as a millisecond turned is still taken back with the done', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    // Every look at the clock finds it a millisecond later, as a real one may between two fields.
-    w.drift.ms = 1;
-    d.today.setDone(id, true);
-    w.drift.ms = 0;
-    const next = `${id}-20261125`;
-    const stamps = d.engine.cells().filter((c) => c.row === next).map((c) => c.stamp).sort();
-    assert.equal(stamps.length, 12);
-    assert.equal(new Set(stamps.map((s) => s.slice(0, 24))).size, 1, 'one reading of the clock for the whole write');
-    stamps.slice(1).forEach((s, n) => assert.equal(follows(stamps[n]!, s), true));
-    w.time.advance(MIN);
-    d.today.setDone(id, false);
-    assert.deepEqual(titles(d.today.upcoming.value), [], 'not two open rows of one series');
-    assert.equal(typeof row(d, next)?.deleted, 'number');
-  });
-
-  it('the next copy made as the clock\'s counter ran full: its key and its day fall either side of the roll, and it is still taken back with the done', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    // Another device's cell leaves this device's clock eleven stamps short of full, in this very millisecond.
-    d.receive([{ stamp: `${new Date(d.engine.now()).toISOString()}-fff3-b2c3d4e5f6071829`, dataset: 'mood', row: 'x', field: 'y', value: 1 }]);
-    d.today.setDone(id, true);
-    const next = `${id}-20261125`;
-    const [key, day] = [d.engine.stamp('task', next, 'order')!, d.engine.stamp('task', next, 'due')!];
-    assert.deepEqual([stampCounter(key), stampCounter(day), stampMs(day) - stampMs(key)], [0xffff, 0, 1], 'the roll is between the two: recount the fields before it if this moves');
-    d.today.setDone(id, false);
-    assert.deepEqual(titles(d.today.upcoming.value), []);
-  });
-
-  it('undone does not take away a next one that has been moved, broken down, or has a lap on it', async () => {
-    for (const touch of ['moved', 'subtask', 'lap'] as const) {
-      const w = world();
-      const { d, id } = await daily(w);
-      const other = d.today.add('another')!;
-      d.today.edit(other, { due: TOMORROW });
-      d.today.setDone(id, true);
-      const next = `${id}-20261125`;
-      if (touch === 'moved') d.today.move(next, null);
-      if (touch === 'subtask') d.today.addSubtask(next, 'the preface');
-      if (touch === 'lap') lap(d, 'lap-1', next, T0);
-      d.today.setDone(id, false);
-      assert.equal(row(d, next)?.deleted, undefined, touch);
-    }
-  });
-
-  it('done again does not bring back a next one the person changed and then removed', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    d.today.setDone(id, true);
-    const next = `${id}-20261125`;
-    d.today.edit(next, { estimate: 5 });
-    d.today.remove(next);
-    d.today.setDone(id, false);
-    d.today.setDone(id, true);
-    assert.equal(typeof row(d, next)?.deleted, 'number');
-  });
-
-  it('undone the day after still finds the next one it made', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    d.today.setDone(id, true);
-    w.time.advance(DAY);
-    // The copy for the 25th is on today's list now, untouched.
-    assert.deepEqual(open(d), ['read']);
-    d.today.setDone(id, false);
-    assert.equal(typeof row(d, `${id}-20261125`)?.deleted, 'number');
-    assert.deepEqual(open(d), ['read']);
-    assert.equal(d.today.next.value?.id, id);
-  });
-
-  it('the next of a next keeps the series id, and a late one is due after today, not after its own day', async () => {
-    const w = world();
-    const { d, id } = await daily(w);
-    d.today.setDone(id, true);
-    w.time.advance(3 * DAY);
-    d.today.setDone(`${id}-20261125`, true);
-    assert.equal(row(d, `${id}-20261128`)?.due, '2026-11-28');
-    assert.equal(d.engine.rows('task').value.size, 3);
-  });
-
-  it('chosen weekdays: the next one is on the next chosen day', async () => {
+  it('chosen weekdays: ticked on Tuesday, the next row comes on Wednesday, not before', async () => {
     const w = world();
     const d = await w.device('a');
     const id = d.today.add('gym')!;
     // Monday, Wednesday, Friday. Today is a Tuesday.
     d.today.edit(id, { repeat: { every: 'week', days: 21 } });
     d.today.setDone(id, true);
-    assert.equal(d.today.upcoming.value[0]?.due, TOMORROW);
-    assert.deepEqual(d.today.upcoming.value[0]?.repeat, { every: 'week', days: 21 });
+    assert.deepEqual(d.today.upcoming.value, []);
+    w.time.advance(14 * HOUR);
+    assert.deepEqual(d.today.list.value.map((t) => [t.id, t.due, t.repeat]), [[`${id}-20261125`, TOMORROW, { every: 'week', days: 21 }]]);
+    w.time.advance(DAY);
+    assert.deepEqual(d.today.list.value.map((t) => t.id), [`${id}-20261125`], 'no row on Thursday');
+  });
+
+  it('deleting today\'s row ends the series; bringing it back from Recently deleted starts it again', async () => {
+    const w = world();
+    const { d, id } = await daily(w);
+    w.time.advance(14 * HOUR);
+    const today = `${id}-20261125`;
+    d.today.remove(today);
+    assert.equal(d.today.list.value.length, 0);
+    // The Undo of the delete: it is back, and yesterday's stays passed.
+    d.today.restore(today);
+    assert.deepEqual(d.today.list.value.map((t) => t.id), [today]);
+    d.today.remove(today);
+    w.time.advance(DAY);
+    assert.equal(d.today.list.value.length, 0);
+    assert.equal(d.engine.rows('task').value.size, 2, 'nothing more is written');
+    d.today.restore(today);
+    assert.deepEqual(d.today.list.value.map((t) => t.id), [today]);
+    w.time.advance(DAY);
+    assert.deepEqual(d.today.list.value.map((t) => t.id), [`${id}-20261127`]);
+  });
+
+  it('a next row a 1.0.10 Undo deleted ahead of its day comes back on its day, with its laps-free copy and no delete', async () => {
+    const w = world();
+    const { d, id } = await daily(w);
+    // What 1.0.10 wrote: the tick made tomorrow's row, and its Undo deleted it.
+    const next = `${id}-20261125`;
+    d.engine.write('task', next, { title: 'read', due: TOMORROW, repeat: { every: 'day' }, order: 'V' });
+    d.engine.write('task', next, { deleted: d.engine.now() });
+    assert.deepEqual(d.today.upcoming.value, []);
+    w.time.advance(14 * HOUR);
+    assert.deepEqual(d.today.list.value.map((t) => t.id), [next]);
+    assert.equal(row(d, next)?.deleted, null);
+    assert.equal(row(d, next)?.notes, 'K&R');
+  });
+
+  it('an offline copy, made before the device heard anything, loses to one made knowing everything, whichever arrives first', async () => {
+    for (const first of ['informed', 'offline']) {
+      const w = world();
+      const { d: a, id } = await daily(w);
+      const b0 = await w.device('b');
+      w.exchange(a, b0);
+      // b is opened again with no server to be had: it has heard nothing since.
+      const b = await w.restart(b0, { online: false });
+      void b.today;
+      // Late in the evening the series is renamed on a, which b never hears.
+      w.time.advance(13 * HOUR);
+      a.today.edit(id, { title: 'read chapter 4' });
+      w.time.advance(HOUR);
+      assert.equal(row(a, `${id}-20261125`)?.title, 'read chapter 4');
+      assert.equal(row(b, `${id}-20261125`)?.title, 'read');
+      assert.equal(stampCounter(a.engine.stamp('task', `${id}-20261125`, 'title')!), 1);
+      assert.equal(stampCounter(b.engine.stamp('task', `${id}-20261125`, 'title')!), 0);
+      if (first === 'informed') b.receive(a.engine.cells());
+      w.exchange(a, b);
+      for (const d of [a, b]) assert.equal(row(d, `${id}-20261125`)?.title, 'read chapter 4', `${d.name}, ${first} first`);
+      assert.deepEqual(w.sorted(a.engine), w.sorted(b.engine));
+    }
+  });
+});
+
+describe('a new day', () => {
+  // A daily task with a checklist, one item of it ticked, at "4 of 4", never ticked itself.
+  async function worked(w: ReturnType<typeof world>, options: { log?: Write[] } = {}) {
+    const d = await w.device('a', options);
+    const id = d.today.add('read ~4')!;
+    d.today.edit(id, { repeat: { every: 'day' } });
+    const subs = ['chapter 1', 'chapter 2'].map((title) => d.today.addSubtask(id, title)!);
+    d.today.editSubtask(subs[0]!, { done: true });
+    for (let k = 0; k < 4; k++) lap(d, `lap-${k}`, id, T0 + k * 30 * MIN);
+    assert.equal(d.today.next.value?.laps, 4);
+    return { d, id, subs };
+  }
+
+  it('a daily task left unticked: at midnight today\'s row is fresh, at 0 laps with its checklist open, in one store transaction; yesterday\'s keeps its laps and is off Today', async () => {
+    const w = world();
+    const log: Write[] = [];
+    const { d, id, subs } = await worked(w, { log });
+    await d.engine.saved();
+    log.length = 0;
+    w.time.advance(14 * HOUR);
+    const next = `${id}-20261125`;
+    assert.deepEqual(d.today.list.value.map((t) => [t.id, t.due, t.laps]), [[next, TOMORROW, 0]]);
+    assert.deepEqual(d.today.next.value?.subtasks, subs.map((sub, n) => ({ id: `${sub}-20261125`, title: `chapter ${n + 1}`, done: false })));
+    assert.deepEqual(d.today.upcoming.value, []);
+    await d.engine.saved();
+    assert.equal(log.length, 1, 'the row and its checklist in one write');
+    // Yesterday's is left as it was: open, on its day, its laps with it.
+    assert.deepEqual([row(d, id)?.due, row(d, id)?.done ?? null, row(d, id)?.deleted ?? null], [TODAY, null, null]);
+    assert.equal(d.sessions().filter((s) => d.session(s)?.task === id).length, 4);
+    assert.equal(typeof row(d, subs[0]!)?.done, 'number');
+    // The next midnight, the same again, from today's row.
+    w.time.advance(DAY);
+    assert.deepEqual(d.today.list.value.map((t) => t.id), [`${id}-20261126`]);
+  });
+
+  it('a lap running over midnight keeps yesterday\'s row on Today beside today\'s until its bell', async () => {
+    const w = world();
+    const d = await w.device('a');
+    const id = d.today.add('read ~4')!;
+    d.today.edit(id, { repeat: { every: 'day' } });
+    w.time.advance(14 * HOUR - 10 * MIN);
+    d.focus.start(id);
+    w.time.advance(15 * MIN);
+    assert.equal(d.today.day.value, TOMORROW);
+    assert.deepEqual(d.today.list.value.map((t) => t.id).sort(), [id, `${id}-20261125`]);
+    assert.equal(d.today.running.value?.id, id);
+    // Paused, it is still running.
+    d.focus.pause();
+    w.time.advance(HOUR);
+    assert.equal(d.today.running.value?.id, id);
+    d.focus.resume();
+    w.time.advance(11 * MIN);
+    assert.deepEqual(d.today.list.value.map((t) => t.id), [`${id}-20261125`]);
+  });
+
+  it('nothing is written before the device has heard the server since it opened; once it has, the copy carries what another device wrote meanwhile', async () => {
+    const w = world();
+    const a = await w.device('a');
+    a.engine.write('task', 'read', { title: 'read', due: TODAY, repeat: { every: 'day' }, order: 'V' });
+    await a.settle();
+    // Opened again the next day: connected, with one cell still to hear.
+    w.time.advance(DAY);
+    const d = await w.restart(a, { online: false });
+    const cursor = d.wire().handlers.hello().cursor;
+    d.wire().handlers.message({ type: 'welcome', server_time: 0, head: cursor + 1 });
+    assert.equal(d.today.day.value, TOMORROW);
+    assert.equal(row(d, 'read-20261125'), undefined);
+    assert.deepEqual(d.today.list.value.map((t) => t.id), ['read']);
+    const stamp = `${new Date(d.engine.now() - HOUR).toISOString()}-0000-b2c3d4e5f6071829`;
+    d.wire().handlers.message({ type: 'cells', from: cursor, to: cursor + 1, cells: [{ stamp, dataset: 'task', row: 'read', field: 'title', value: 'read chapter 4' }] });
+    assert.equal(row(d, 'read-20261125')?.title, 'read chapter 4');
+    assert.deepEqual(d.today.list.value.map((t) => t.id), ['read-20261125']);
+  });
+
+  it('offline from the start counts as heard: there is nothing more to hear', async () => {
+    const w = world();
+    const a = await w.device('a');
+    a.engine.write('task', 'read', { title: 'read', due: TODAY, repeat: { every: 'day' }, order: 'V' });
+    w.time.advance(DAY);
+    const d = await w.restart(a, { online: false });
+    assert.deepEqual(d.today.list.value.map((t) => t.id), ['read-20261125']);
+  });
+
+  it('given a repeat it had none of, with no day or a day gone by, a task is today\'s in the same write; a later day, a changed rule and a subtask keep theirs', async () => {
+    const w = world();
+    const d = await w.device('a');
+    const [none, past, later] = ['no day', 'past', 'later'].map((t) => d.today.add(t)!);
+    d.today.edit(none!, { due: null });
+    d.today.edit(past!, { due: '2026-11-20' });
+    d.today.edit(later!, { due: '2026-12-01' });
+    for (const id of [none!, past!, later!]) d.today.edit(id, { repeat: { every: 'day' } });
+    assert.deepEqual([none, past, later].map((id) => row(d, id!)?.due), [TODAY, TODAY, '2026-12-01']);
+    // Already repeating: a new rule leaves the day as it is.
+    d.today.edit(past!, { due: '2026-11-20' });
+    d.today.edit(past!, { repeat: { every: 'week', days: 1 } });
+    assert.equal(row(d, past!)?.due, '2026-11-20');
+    const sub = d.today.addSubtask(later!, 'a part')!;
+    d.today.edit(sub, { repeat: { every: 'day' } });
+    assert.equal(row(d, sub)?.due, undefined);
+  });
+
+  it('a copy an offline device writes later loses to an edit made that day on another device, whichever arrives first', async () => {
+    for (const order of ['a first', 'b first']) {
+      const w = world();
+      const a = await w.device('a');
+      const b = await w.device('b');
+      a.engine.write('task', 'read', { title: 'read', due: TODAY, repeat: { every: 'day' }, order: 'V' });
+      w.exchange(a, b);
+      b.disconnect();
+      // The next morning: a's new day writes the row, and the person renames it there.
+      w.time.advance(DAY);
+      assert.deepEqual(a.today.list.value.map((t) => t.id), ['read-20261125']);
+      a.today.edit('read-20261125', { title: 'read chapter 4' });
+      // b, offline all along, opens Today at noon and writes its own copy then.
+      w.time.advance(2 * HOUR);
+      assert.deepEqual(b.today.list.value.map((t) => t.id), ['read-20261125']);
+      assert.equal(row(b, 'read-20261125')?.title, 'read');
+      if (order === 'a first') b.receive(a.engine.cells());
+      w.exchange(a, b);
+      for (const d of [a, b]) assert.equal(row(d, 'read-20261125')?.title, 'read chapter 4', `${d.name}, ${order}`);
+      assert.deepEqual(w.sorted(a.engine), w.sorted(b.engine));
+      // Stamped at the midnight that began the day; counter 1, as b had heard the server since it opened.
+      assert.equal(stampMs(b.engine.stamp('task', 'read-20261125', 'repeat')!), T0 + 14 * HOUR);
+      assert.equal(stampCounter(b.engine.stamp('task', 'read-20261125', 'repeat')!), 1);
+    }
   });
 });
 
@@ -1158,7 +1143,7 @@ describe('done while its lap runs', () => {
     assert.deepEqual([d.session('run-1')?.outcome, d.session('run-1')?.ended], ['stopped', T0 + 6 * MIN]);
   });
 
-  it('a repeating task done mid-lap still makes its next one, in the same transaction, and the lap stays with the one that was done', async () => {
+  it('a repeating task done mid-lap: the lap ends in the same transaction and stays with the one that was done, and no next row is written', async () => {
     const w = world();
     const log: Write[] = [];
     const d = await w.device('a', { log });
@@ -1173,7 +1158,7 @@ describe('done while its lap runs', () => {
     assert.equal(log.length, 1);
     assert.equal(d.focus.state.value.phase, 'idle');
     assert.equal(d.session('run-1')?.task, id);
-    assert.deepEqual(d.today.upcoming.value.map((t) => [t.id, t.due, t.laps]), [[`${id}-20261125`, TOMORROW, 0]]);
+    assert.deepEqual(d.today.upcoming.value, []);
     assert.equal(d.today.done.value[0]?.laps, 1);
   });
 
@@ -1630,23 +1615,6 @@ describe('a task\'s own lengths', () => {
     assert.equal(d.today.figures().left_ms, 2 * 60 * MIN + 2 * 50 * MIN);
     d.today.edit(long!, { work_ms: null });
     assert.equal(d.today.figures().left_ms, 4 * 50 * MIN);
-  });
-
-  it('the next of a repeating task copies all three, and one whose lengths were changed is the person\'s', async () => {
-    const w = world();
-    const d = await w.device('a');
-    const id = d.today.add('read ~2')!;
-    d.today.edit(id, { repeat: { every: 'day' }, work_ms: 60 * MIN, long_ms: 30 * MIN });
-    d.today.setDone(id, true);
-    const next = `${id}-20261125`;
-    assert.deepEqual([row(d, next)?.work_ms, row(d, next)?.short_ms, row(d, next)?.long_ms], [60 * MIN, null, 30 * MIN]);
-    assert.deepEqual(lengths(d, next), { work_ms: 60 * MIN, short_ms: null, long_ms: 30 * MIN });
-    d.today.setDone(id, false);
-    assert.deepEqual(titles(d.today.upcoming.value), [], 'untouched, it goes with the done');
-    d.today.setDone(id, true);
-    d.today.edit(next, { short_ms: 10 * MIN });
-    d.today.setDone(id, false);
-    assert.deepEqual(titles(d.today.upcoming.value), ['read']);
   });
 
   it('set on one device: a lap started on the other before it hears is the account\'s length, and after it hears the task\'s', async () => {
