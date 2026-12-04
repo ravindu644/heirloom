@@ -448,7 +448,7 @@ func TestOnlyTheKeeperUpdatesARoom(t *testing.T) {
 		"an empty name":           {"room": room, "name": ""},
 		"a name of 41":            {"room": room, "name": strings.Repeat("n", 41)},
 		"a target below zero":     {"room": room, "target_ms": -1},
-		"a target past any week":  {"room": room, "target_ms": 16*7*24*3600*1000 + 1},
+		"a target past two weeks": {"room": room, "target_ms": 2*7*24*3600*1000 + 1},
 		"a name that is not text": {"room": room, "name": 7},
 	} {
 		ravi.ask("update", fields).refused(t, what, 400, "bad_request")
@@ -457,6 +457,36 @@ func TestOnlyTheKeeperUpdatesARoom(t *testing.T) {
 	sachi.still("every one of those was refused")
 	ravi.ask("create", map[string]any{}).refused(t, "a room with no name", 400, "bad_request")
 	ravi.ask("create", map[string]any{"name": strings.Repeat("n", 41)}).refused(t, "a room name of 41", 400, "bad_request")
+}
+
+func TestARoomTargetIsAWeekForEachMember(t *testing.T) {
+	w := start(t)
+	ravi, sachi, nimal := w.person("ravi", phone, 0), w.person("sachi", laptop, 0), w.person("nimal", tablet, 0)
+	const hour = 3600 * 1000
+
+	alone, _ := together(t, "Just me", ravi)
+	ravi.ask("update", map[string]any{"room": alone, "target_ms": 169 * hour}).refused(t, "169 hours for one", 400, "bad_request")
+	ravi.ask("update", map[string]any{"room": alone, "target_ms": 168 * hour}).ok(t, "168 hours for one")
+	if m := ravi.room(); m.TargetMs != 168*hour {
+		t.Errorf("ravi sees %s, want a target of 168 hours", m.raw)
+	}
+
+	three, _ := together(t, "Finals week", ravi, sachi, nimal)
+	ravi.ask("update", map[string]any{"room": three, "target_ms": 504*hour + 1}).refused(t, "past 504 hours for three", 400, "bad_request")
+	ravi.ask("update", map[string]any{"room": three, "target_ms": 504 * hour}).ok(t, "504 hours for three")
+	sachi.settle()
+	// Two members could not fill 504 hours any more, but the target was set when three
+	// could. It stays as it was; only a new one is judged by who is in the room now.
+	nimal.ask("leave", map[string]any{"room": three}).ok(t, "nimal leaves")
+	if m := sachi.room(); m.TargetMs != 504*hour {
+		t.Errorf("after nimal left sachi sees %s, want the target of 504 hours kept", m.raw)
+	}
+	ravi.ask("update", map[string]any{"room": three, "target_ms": 504 * hour}).refused(t, "504 hours for two", 400, "bad_request")
+	sachi.settle()
+	var target int64
+	if err := w.db.QueryRow("select target_ms from room where public_id = ?", three).Scan(&target); err != nil || target != 504*hour {
+		t.Errorf("the room's target is %d, %v; want 504 hours kept", target, err)
+	}
 }
 
 func TestPresenceFollowsTheTimer(t *testing.T) {

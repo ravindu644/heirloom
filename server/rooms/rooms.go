@@ -25,9 +25,7 @@ const (
 	maxMembers = 16
 	maxRooms   = 5 // rooms one account may be in
 	maxName    = 40
-	// A room of sixteen focusing every hour of the week. A target past that is a typo.
-	maxTargetMs = maxMembers * 7 * dayMs
-	dayMs       = 24 * 60 * 60 * 1000
+	dayMs      = 24 * 60 * 60 * 1000
 	// A cheer shows only on the day of the lap it was for. A week covers every offset
 	// and then some; after that the row is only taking up room.
 	keepCheers = 7 * dayMs
@@ -344,8 +342,19 @@ func (s *Service) Update(account int64, public string, name *string, targetMs *i
 	if err := keeps(tx, room, account); err != nil {
 		return 0, err
 	}
-	if name != nil && !validName(*name) || targetMs != nil && (*targetMs < 0 || *targetMs > maxTargetMs) {
+	if name != nil && !validName(*name) || targetMs != nil && *targetMs < 0 {
 		return 0, auth.ErrBadRequest
+	}
+	// Every member focusing every hour of the week; past that is a typo. Only a target
+	// being set is judged: one set before members left is kept as it is.
+	if targetMs != nil {
+		var members int64
+		if err := tx.QueryRow("select count(*) from member where room = ?", room).Scan(&members); err != nil {
+			return 0, fmt.Errorf("read members: %w", err)
+		}
+		if *targetMs > members*7*dayMs {
+			return 0, auth.ErrBadRequest
+		}
 	}
 	// A nil argument is SQL null, and coalesce then keeps what the room has.
 	if _, err := tx.Exec("update room set name = coalesce(?, name), target_ms = coalesce(?, target_ms), ranked = coalesce(?, ranked) where id = ?",
