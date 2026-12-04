@@ -203,14 +203,16 @@ test('the sheet saves as typed, B shows it, and a reload with no connection keep
   await expect(title).toHaveValue('  piano scales  ');
   // Weekends off: Saturday and Sunday unpressed.
   for (const day of ['Sat', 'Sun']) await sheet.getByRole('button', { name: day, exact: true }).click();
-  await sheet.getByLabel('Reminder', { exact: true }).fill('07:30');
+  // A timed habit opens 30 minutes before its time (protocol section 14); 00:00 opens at the
+  // day's midnight, so the check-in below can be made whenever this runs.
+  await sheet.getByLabel('Reminder', { exact: true }).fill('00:00');
   await sheet.getByRole('button', { name: 'Close' }).click();
 
   await expect(row(a.page, 'piano scales')).toContainText('Weekdays');
   await expect(row(b.page, 'piano scales')).toContainText('Weekdays');
   sheet = await open(b.page, 'piano scales');
   await expect(sheet.getByLabel('Its name', { exact: true })).toHaveValue('piano scales');
-  await expect(sheet.getByLabel('Reminder', { exact: true })).toHaveValue('07:30');
+  await expect(sheet.getByLabel('Reminder', { exact: true })).toHaveValue('00:00');
   for (const day of ['Mon', 'Fri']) await expect(sheet.getByRole('button', { name: day, exact: true })).toHaveAttribute('aria-pressed', 'true');
   for (const day of ['Sat', 'Sun']) await expect(sheet.getByRole('button', { name: day, exact: true })).toHaveAttribute('aria-pressed', 'false');
   await sheet.getByRole('button', { name: 'Close' }).click();
@@ -231,10 +233,17 @@ const clock = (ms: number) => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-test('five times a day: the arrow opens five rounds, three with their times and two named by which they are; 08:00 skipped and 12:00 ticked on the laptop leaves 08:00 empty; the phone\'s tap on the 4th ticks the 4th; "done at" is the real time; a tap on ticked 12:00 takes 12:00 back; the server holds each round; no bar', async ({ deviceA: laptop, phone }) => {
+// A round opens 30 minutes before its time, never before the day's midnight (protocol section 14):
+// 00:00 and 00:30 are open whenever this runs; the third, 90 minutes from now, is not open yet,
+// unless that is tomorrow (after 22:00), when it is 00:45 and open too.
+test('five times a day: the arrow opens five rounds, three with their times and two named by which they are; a round not open yet is off and says when it opens; 00:00 skipped and 00:30 ticked on the laptop leaves 00:00 empty; the phone\'s tap on the 4th ticks the 4th; "done at" is the real time; a tap on ticked 00:30 takes 00:30 back; the server holds each round; no bar', async ({ deviceA: laptop, phone }) => {
+  const now = Date.now();
+  const shut = localDay(now + 2 * 3600000, OFF) === today();
+  const third = shut ? clock(now + 90 * 60000) : '00:45';
+  const opens = clock(now + 60 * 60000);
   const name = username('hrounds');
   const node = await accountWith(name);
-  node.engine.write('habit', 'water', { title: 'water', days: 127, target: 5, reminds: ['08:00', '12:00', '18:00'], order: 'V' });
+  node.engine.write('habit', 'water', { title: 'water', days: 127, target: 5, reminds: ['00:00', '00:30', third], order: 'V' });
   await until(() => node.engine.unsent.value === 0, 10000, 'not sent');
   await laptop.page.setViewportSize({ width: 1440, height: 900 });
   for (const d of [laptop, phone]) {
@@ -246,20 +255,29 @@ test('five times a day: the arrow opens five rounds, three with their times and 
   await expect(box_(laptop.page, 'water')).toHaveCount(0);
   await expect(row(laptop.page, 'water').getByRole('button', { name: "Today's times, 0 of 5 done" })).toHaveAttribute('aria-expanded', 'false');
   const rounds = await roundsOf(laptop.page, 'water');
-  expect(await rounds.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))).toEqual(['water, 08:00', 'water, 12:00', 'water, 18:00', 'water, 4th time', 'water, 5th time']);
+  const thirdLabel = shut ? `water, ${third}, opens at ${opens}` : `water, ${third}`;
+  const thirdWords = shut ? `${third} opens at ${opens}` : third;
+  expect(await rounds.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))).toEqual(['water, 00:00', 'water, 00:30', thirdLabel, 'water, 4th time', 'water, 5th time']);
   const words = async (page: Page) => (await roundsOf(page, 'water')).evaluateAll((els) => els.map((el) => el.parentElement!.innerText.replace(/\s+/g, ' ').trim()));
-  expect(await words(laptop.page)).toEqual(['08:00', '12:00', '18:00', '4th time', '5th time']);
+  expect(await words(laptop.page)).toEqual(['00:00', '00:30', thirdWords, '4th time', '5th time']);
+  if (shut) {
+    // Not open yet: the kit's off box, which a tap does not tick.
+    await expect(rounds.nth(2)).toBeDisabled();
+    await rounds.nth(2).click({ force: true });
+    await laptop.page.waitForTimeout(300);
+    expect(await roundsTicked(laptop.page, 'water')).toEqual([false, false, false, false, false]);
+  }
   const rounded = async () => (await live(name, 'water')).map((r) => r.round);
 
-  // 08:00 skipped, 12:00 ticked on the laptop: 12:00 is the one ticked, here, on the phone and on the server.
+  // 00:00 skipped, 00:30 ticked on the laptop: 00:30 is the one ticked, here, on the phone and on the server.
   const before = Date.now();
   await rounds.nth(1).click();
   await expect.poll(rounded).toEqual([2]);
-  const noon = Number((await live(name, 'water'))[0]!.at);
-  expect(noon).toBeGreaterThanOrEqual(before - 5000);
+  const at = Number((await live(name, 'water'))[0]!.at);
+  expect(at).toBeGreaterThanOrEqual(before - 5000);
   for (const d of [laptop, phone]) {
     await expect.poll(() => roundsTicked(d.page, 'water'), { timeout: 3000 }).toEqual([false, true, false, false, false]);
-    await expect.poll(() => words(d.page)).toEqual(['08:00', `12:00 done at ${clock(noon)}`, '18:00', '4th time', '5th time']);
+    await expect.poll(() => words(d.page)).toEqual(['00:00', `00:30 done at ${clock(at)}`, thirdWords, '4th time', '5th time']);
     await expect(row(d.page, 'water')).toContainText('1 of 5');
   }
 
@@ -271,7 +289,7 @@ test('five times a day: the arrow opens five rounds, three with their times and 
     await expect(row(d.page, 'water')).toContainText('2 of 5');
   }
 
-  // A tap on ticked 12:00 takes 12:00 back, not the latest (the 4th).
+  // A tap on ticked 00:30 takes 00:30 back, not the latest (the 4th).
   await rounds.nth(1).click();
   await expect.poll(rounded).toEqual([4]);
   for (const d of [laptop, phone]) {

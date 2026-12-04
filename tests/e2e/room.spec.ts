@@ -205,7 +205,8 @@ test('rename and a target; leaving takes a second tap, and the last one out ends
   await target.fill('2.5');
   await target.press('Enter');
   await expect(target, '"2.5" was kept').toHaveValue('20');
-  for (const [typed, kept, said] of [['401', '400', '0m of 400h together this week'], ['-1', '0', '0m together this week'], ['20', '20', '0m of 20h together this week']] as const) {
+  // Three members: at most 3 x 168 h, a whole week each (protocol section 15).
+  for (const [typed, kept, said] of [['505', '504', '0m of 504h together this week'], ['-1', '0', '0m together this week'], ['20', '20', '0m of 20h together this week']] as const) {
     await target.fill(typed);
     await target.press('Enter');
     await expect(target, `"${typed}" typed`).toHaveValue(kept);
@@ -265,4 +266,28 @@ test('rename and a target; leaving takes a second tap, and the last one out ends
   await button(a.page, 'Make the room').click();
   await expect(a.page.locator('form').filter({ has: a.page.getByLabel('Its name') }).getByRole('alert')).toHaveText('Needs a connection. Nothing was sent.');
   await expect(a.page.getByRole('alert').filter({ hasText: /\S/ })).toHaveCount(1);
+});
+
+test('a room of one: the target stops at 168 h, a whole week, and the server refuses an hour more', async ({ deviceA: a }) => {
+  const name = await person(a, 'rone');
+  await go(a.page, 'Room');
+  await a.page.getByLabel('Its name').fill('just me');
+  await button(a.page, 'Make the room').click();
+  await button(a.page, 'Code and settings').click();
+  const sheet = a.page.getByRole('dialog', { name: 'This room' });
+  const code = (await sheet.getByRole('region', { name: 'The code to share' }).locator('p').first().innerText()).replace(/\s/g, '');
+  const target = sheet.getByRole('spinbutton', { name: 'Together in a week' });
+  await target.fill('200');
+  await target.press('Enter');
+  await expect(target, '"200" typed in a room of one').toHaveValue('168');
+  // Around the screen, straight to the server: 169 h refused, 168 h taken.
+  const node = await signedIn(e2eServer(), name);
+  try {
+    const joined = await node.engine.request('/api/rooms/join', { code });
+    const room = (joined as { data: { room: string } }).data.room;
+    expect(await node.engine.request('/api/rooms/update', { room, target_ms: 169 * 3600000 })).toEqual({ ok: false, error: 'bad_request' });
+    expect((await node.engine.request('/api/rooms/update', { room, target_ms: 168 * 3600000 })).ok).toBe(true);
+  } finally {
+    await node.engine.stop();
+  }
 });

@@ -326,7 +326,9 @@ test('keyboard only: Tab reaches every control once in page order with a visible
     const { count, positive } = await walk(a.page);
     if (positive.length) faults.push(`${where}: tabindex above 0 breaks the order: ${positive.join(', ')}`);
     const order: string[] = [];
-    for (let i = 0; i < count + 3; i++) {
+    // A time field takes a Tab for each of its parts (hour, minute, AM/PM) and keeps the focus
+    // between them: the browser's own, not a trap, so a few more presses than controls.
+    for (let i = 0; i < count + 12; i++) {
       await a.page.keyboard.press('Tab');
       const at = await a.page.evaluate(() => {
         const el = document.activeElement as HTMLElement | null;
@@ -338,6 +340,7 @@ test('keyboard only: Tab reaches every control once in page order with a visible
         return { i: el.dataset.a11y, ring, what: `${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)}"` };
       });
       if (!at) break;
+      if (order.at(-1) === at.i) continue;
       if (order.includes(at.i)) break;
       order.push(at.i);
       if (!at.ring) faults.push(`${where}: no visible ring on ${at.what}`);
