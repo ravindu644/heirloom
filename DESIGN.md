@@ -379,9 +379,13 @@ first, the rest after first paint.
   header and the bottom bar, which stay where they are.
 - **A form is the exception to the lower half:** its button follows its last field, wherever
   that is, because that is where the eye and the thumb already are.
-- **Settings on a laptop** is two columns, like Progress: what tunes the timer on the left (laps
-  and breaks, day target, starting by itself, the bell, a finished lap), and the account, rooms
-  and your copy on the right. Never one long narrow column beside an empty half.
+- **Settings** is in groups, each panel beside the ones it goes with: the timer (laps and breaks,
+  starting by itself, a finished lap), your days (day target, rest days), and what reaches you
+  (the bell, the morning note); then you (account, light or dark) and the rest (rooms, who can
+  come in, your copy, about). No heading over a group: the order is the grouping. On a laptop it
+  is two columns, like Progress: the first three groups on the left, the last two on the right.
+  On a phone, you first, then the rest in that order. Never one long narrow column beside an
+  empty half.
 - **Laptop, 1440:** a 232px labelled sidebar on the ground, the canvas at 32px gutters, a 12-column
   grid of 72px columns and 24px gaps inside 1144px. One gap value, 24px, across and down.
 - Between the two, the sidebar collapses to the bottom bar under 720px.

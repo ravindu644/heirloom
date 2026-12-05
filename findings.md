@@ -134,3 +134,4 @@ when it is done.
 - [23] Flaky under `make check` load (27 of 27 alone): first-hour.spec.ts "reduced motion: Escape or Close on a habit's sheet", the Enter on a just-added habit's row may land while the row redraws on the server's ack.
 - [23] An older build's next row `read-<D+1>` carried to day D and ticked there: the bar says "comes back tomorrow", but D+1's id is held, so the series skips to D+2. Only rows from 1.0.10 and before.
 - [23] A habit round opens by the current UTC offset (core/habits.ts `opensAt`), while the phone's reminder follows the zone's rules: on a summer-time change day the two are an hour apart. Same root as the [5] offset line; fix both by handing in the offset at a given moment.
+- [23] Flaky under `make check` load (8 of 8 alone): shell.spec.ts "sign out offline with unsent work", a "WebSocket is already in CLOSING or CLOSED state" console line while the test takes the device offline.

@@ -181,16 +181,25 @@ still counts in `paused_ms` and is drawn as if the lap ran through it. Written o
 (an older build's, or one never paused) reads as `[]`; a lap drawn from one is solid.
 
 **A tap the server applies.** `POST /api/timer` with `token`, `device`, `act`, `run`, and `task`
-for `next`. A phone's notification button acts this way: the app's page may be asleep in the
+for `next` and `start`. A phone's notification button acts this way: the app's page may be asleep in the
 background, and a tap handed to it does nothing until it wakes. The server applies the act to
 the timer it holds, by this section's actions and section 11's closing rule, and writes the
 result as one push from the asking device, so every device hears it at once.
 
 - `act` is one of `pause`, `resume`, `stop`; `break` (start the phase `next` names after a lap:
-  the break it earned); `next` (start a lap, on `task` or on none); `rest` (stop).
+  the break it earned); `next` (start a lap, on `task` or on none); `rest` (stop); `start` (a task reminder's Start:
+  a lap on `task`).
 - It acts only on the run the button was drawn for: the timer's `run` is `run`, or, for `rest`,
   `run` followed by `_` (the phase an automatic start made at its bell, section 16). Otherwise
   409 `run`, and nothing is written.
+- `start` has no run to check (a reminder is drawn for a task, not a run; `run` may be `null`).
+  It acts when no lap is counting or paused: the timer idle, a lap whose bell has gone, or a
+  break (rung or not, which it closes as `next` would). A lap counting or paused is never cut
+  short from the shade: 409 `run`, and nothing is written. `task` may name a row the server does
+  not hold yet: a repeating series' row for that day, not yet written by any device (section
+  12). The lap is started on that id, and the row, once a device writes it, has its lap. A task
+  held done or deleted starts a lap on no task, as `next` does. A `start` with no `task` is
+  400 `bad_request`: a reminder is always for a task.
 - What it writes, in one push: the new timer state; and for `stop`, `rest`, `break` and `next`
   when a run is open or has rung, that run's row as section 11 closes it (the bell's row when
   it is over, a stop's otherwise), unless section 11 says a row already held tells it.
@@ -540,6 +549,11 @@ same, section 14) from the series' newest row, the one the new day copies, under
 day's row will have. So a day's reminder is planned long before its row is written, and the row,
 once written, is the same reminder and not a second one. Ended, deleted or done for that day, a
 series reminds no more on it.
+
+A task's reminder carries a **Start** button when, at the moment it shows, no lap is counting
+or paused: a lap on that task, applied by the server (section 6, `start`). With a lap going it
+shows without one (the user, 2026-12-05: a lap in progress is never cut short from the shade).
+The morning note has no button.
 
 **The morning note.** At `settings/current` field `morning` (a local time of day, default `07:00`,
 null for none) a device that can notify says what that day holds: the rows Today would show then,
