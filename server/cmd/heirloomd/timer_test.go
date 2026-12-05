@@ -163,6 +163,7 @@ func TestTapIsRefused(t *testing.T) {
 		"an act it does not do": {ravi.Token, map[string]any{"act": "extend", "run": "r1"}, 400, "bad_request"},
 		"no run":                {ravi.Token, map[string]any{"act": "stop"}, 400, "bad_request"},
 		"a task no row can be":  {ravi.Token, map[string]any{"act": "next", "run": "r1", "task": "a b"}, 400, "bad_request"},
+		"a start with no task":  {ravi.Token, map[string]any{"act": "start", "run": nil}, 400, "bad_request"},
 		"a bad token":           {"nope", map[string]any{"act": "stop", "run": "r1"}, 401, "token"},
 	} {
 		status, r := w.tap(session{Token: c.token}, phone, c.fields)
@@ -394,6 +395,83 @@ func TestTapNextSkipsATaskThatIsDoneOrDeleted(t *testing.T) {
 		}
 		if status != 200 || task != c.task || s.PlannedMs != c.plannedMs {
 			t.Errorf("%s: %d, a lap on %v of %d ms; want on %v of %d ms", name, status, task, s.PlannedMs, c.task, c.plannedMs)
+		}
+	}
+}
+
+// A task reminder's Start: drawn for a task, not a run, so it takes no run. It starts a lap
+// on the task when no lap is counting or paused, and closes what it ends as next does.
+func TestTapStartFromAReminder(t *testing.T) {
+	began := serverTime.Add(-30 * time.Minute)
+	paused := running("work", "r1", nil, began.UnixMilli(), lapMs, 1)
+	paused["paused_at"] = serverTime.Add(-20 * time.Minute).UnixMilli()
+	for name, c := range map[string]struct {
+		timer   map[string]any // nil: no timer cell at all
+		status  int
+		outcome string // r1's row after the tap, "" for none
+	}{
+		"no timer yet":      {nil, 200, ""},
+		"idle":              {idle, 200, ""},
+		"a lap that rang":   {running("work", "r1", nil, began.UnixMilli(), lapMs, 1), 200, `"rang"`},
+		"a break counting":  {running("short", "r1", nil, serverTime.Add(-time.Minute).UnixMilli(), 5*60000, 1), 200, `"stopped"`},
+		"a break that rang": {running("short", "r1", nil, began.UnixMilli(), 5*60000, 1), 200, `"rang"`},
+		"a lap counting":    {running("work", "r1", nil, serverTime.Add(-time.Minute).UnixMilli(), lapMs, 1), 409, ""},
+		"a lap paused":      {paused, 409, ""},
+	} {
+		w := start(t)
+		ravi, lap := w.signedIn("ravi")
+		cells := []json.RawMessage{cell(stamp(1, laptop), "task", "thesis", "work_ms", "3000000")}
+		if c.timer != nil {
+			cells = append(cells, timerAt(stampAt(began, 0, laptop), c.timer))
+		}
+		head := w.write(lap, cells...)
+		status, r := w.tap(ravi, phone, map[string]any{"act": "start", "run": nil, "task": "thesis"})
+		if status != c.status {
+			t.Errorf("%s: start = %d %+v, want %d", name, status, r, c.status)
+			continue
+		}
+		held, after := w.held(lap)
+		if status == 409 {
+			if r.Error != "run" || state(t, r.State).Run == nil || after != head {
+				t.Errorf("%s: the 409 says %+v and %d cells were written; want the timer as it stands, nothing written", name, r, after-head)
+			}
+			continue
+		}
+		s := state(t, r.State)
+		if s.Phase != "work" || s.Task == nil || *s.Task != "thesis" || s.PlannedMs != 3000000 || s.Run == nil || *s.Run == "r1" {
+			t.Errorf("%s: start = %s, want a new 50 minute lap on thesis", name, r.State)
+		}
+		if got := held[[3]string{"session", "r1", "outcome"}]; string(got.Value) != c.outcome {
+			t.Errorf("%s: r1's outcome = %s, want %s", name, got.Value, c.outcome)
+		}
+	}
+}
+
+// The reminder's task may be a repeating series' row for today that no device has written
+// yet: the lap is on that id, as long as the settings say. A task done since starts a lap on
+// none, as next does.
+func TestTapStartOnATaskNotHeldOrDone(t *testing.T) {
+	for name, c := range map[string]struct {
+		task string
+		want any
+	}{
+		"a row not written yet": {"thesis-20261205", "thesis-20261205"},
+		"a task done":           {"thesis", nil},
+	} {
+		w := start(t)
+		ravi, lap := w.signedIn("ravi")
+		w.write(lap,
+			cell(stamp(1, laptop), "task", "thesis", "work_ms", "3000000"),
+			cell(stamp(1, laptop), "task", "thesis", "done", "1795580000000"),
+			cell(stamp(1, laptop), "settings", "current", "work_ms", "1200000"))
+		status, r := w.tap(ravi, phone, map[string]any{"act": "start", "task": c.task})
+		s := state(t, r.State)
+		task := any(nil)
+		if s.Task != nil {
+			task = *s.Task
+		}
+		if status != 200 || s.Phase != "work" || task != c.want || s.PlannedMs != 1200000 {
+			t.Errorf("%s: %d, a %s on %v of %d ms; want a lap on %v of the settings' 20 minutes", name, status, s.Phase, task, s.PlannedMs, c.want)
 		}
 	}
 }

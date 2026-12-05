@@ -321,7 +321,7 @@ type TimerRequest struct {
 	Device string  `json:"device"`
 	Act    string  `json:"act"`
 	Run    string  `json:"run"`
-	Task   *string `json:"task"` // for "next": the lap's task, or none
+	Task   *string `json:"task"` // for "next" and "start": the lap's task, or none
 }
 
 // State and Stamp are left out, never null, when there is none to give: no timer cell, or
@@ -343,10 +343,12 @@ var ErrRun = &auth.Error{Status: 409, Code: "run"}
 // result stored under mu, so no device's push lands between the two.
 func (h *Hub) Timer(req TimerRequest) (TimerReply, error) {
 	// Only a lap that a tap starts has a task. Any other act's is not looked at, so it is no reason to refuse.
-	if req.Act != "next" {
+	if req.Act != "next" && req.Act != "start" {
 		req.Task = nil
 	}
-	if !auth.ValidDevice(req.Device) || !timer.Acts[req.Act] || req.Run == "" || req.Task != nil && !sync.ValidName(*req.Task) {
+	// A reminder's start is drawn for a task, not a run: its run may be null, its task may not.
+	if !auth.ValidDevice(req.Device) || !timer.Acts[req.Act] || req.Run == "" && req.Act != "start" ||
+		req.Act == "start" && req.Task == nil || req.Task != nil && !sync.ValidName(*req.Task) {
 		return TimerReply{}, auth.ErrBadRequest
 	}
 	account, _, err := h.auth.Check(req.Token, req.Device)

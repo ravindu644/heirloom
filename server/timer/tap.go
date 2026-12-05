@@ -12,7 +12,7 @@ import (
 var ErrRun = errors.New("the timer is on another run")
 
 // Acts is every act a tap may ask for.
-var Acts = map[string]bool{"pause": true, "resume": true, "stop": true, "break": true, "next": true, "rest": true}
+var Acts = map[string]bool{"pause": true, "resume": true, "stop": true, "break": true, "next": true, "rest": true, "start": true}
 
 // Reader reads one field of the account, with its stamp; nil and "" when nobody wrote it.
 type Reader func(dataset, row, field string) (json.RawMessage, string, error)
@@ -29,7 +29,8 @@ type Tapped struct {
 // Tap applies a phone notification's button as protocol section 6, "A tap the server
 // applies", says: the act on the timer the account holds, closed as section 11 closes a
 // run, stamped as the asking device. It is client/src/sync/focus.ts begin() and keep(),
-// for one device that is asleep. task is for "next" alone; newRun is the id a start takes.
+// for one device that is asleep. task is for "next" and "start" alone; newRun is the id a
+// start takes.
 func Tap(read Reader, act, run string, task *string, now int64, device string, offsetMin int, newRun string) (Tapped, error) {
 	raw, stamp, err := read("timer", "current", "state")
 	if err != nil {
@@ -38,9 +39,15 @@ func Tap(read Reader, act, run string, task *string, now int64, device string, o
 	s, ok := Parse(raw)
 	held := Tapped{State: &s, Stamp: stamp}
 	if raw != nil && !ok {
-		held = Tapped{} // Idle, as it reads, is not what it holds; and its run is none, so a 409 below
+		held = Tapped{} // Idle, as it reads, is not what it holds: nothing below may act on it
 	}
-	if s.Run == nil || *s.Run != run && (act != "rest" || *s.Run != run+"_") {
+	if act == "start" {
+		// A reminder is drawn for a task, not a run, so there is no run to check. It never cuts
+		// short a lap that is counting or paused (a paused lap is never over).
+		if raw != nil && !ok || s.Phase == "work" && !s.View(now).Over {
+			return held, ErrRun
+		}
+	} else if s.Run == nil || *s.Run != run && (act != "rest" || *s.Run != run+"_") {
 		return held, ErrRun
 	}
 	written, counter, ok := sync.ReadStamp(stamp)
@@ -104,11 +111,11 @@ func Tap(read Reader, act, run string, task *string, now int64, device string, o
 			return Tapped{}, err
 		}
 		next = Act(s, Action{Do: "stop"}, now)
-	case "break", "next":
+	case "break", "next", "start":
 		v := s.View(now)
 		fresh := newDay(s, v, stamp, now, offsetMin)
 		phase := v.Next.Phase
-		if act == "next" || fresh {
+		if act != "break" || fresh {
 			phase = "work" // look(): after a day away the next thing is lap one
 		}
 		// The button's task is what Focus would have started when the app last ran. Done or
