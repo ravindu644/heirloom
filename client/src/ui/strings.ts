@@ -240,6 +240,8 @@ export const ring = {
   remindBody: 'Planned for today.',
   // A task's reminder, at its minute: its title, and when it was planned for.
   taskBody: (time: string) => `Planned for ${time}.`,
+  // Its button: a lap on that task, the word Today's row has for it. The title above says which task.
+  start: 'Start',
   // The morning note (protocol section 12): the day's count over its titles. Laps 0 are left out,
   // never said as "0 laps"; the body names one or two and counts the rest, as the phone cuts it to a line.
   morningTitle: (tasks: number, laps: number) => `${plural(tasks, 'task', 'tasks')} today${laps > 0 ? `, ${plural(laps, 'lap', 'laps')}` : ''}`,

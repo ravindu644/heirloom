@@ -21,8 +21,8 @@ a.source { justify-self: start; display: flex; align-items: center; min-height: 
   .settings { max-width: 60ch; }
   .actions > * { flex: none; }
 }
-/* Laptop: two columns, like Progress. What tunes the timer on the left; the account, the rooms
-   and your copy on the right. */
+/* Laptop: two columns, like Progress. The timer, your days and notifications on the left; you,
+   the rooms and your copy on the right. */
 @media (min-width: 1280px) {
   .settings { max-width: none; }
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-lg); align-items: start; }

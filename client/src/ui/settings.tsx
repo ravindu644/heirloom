@@ -209,7 +209,7 @@ export function Settings({ engine, settings, invites, admins, resets, rooms, ser
     </>
   );
 
-  // What tunes the timer.
+  // What tunes the timer: a lap and its breaks, what starts by itself, and how a lap ends.
   const timer = (
     <>
       <Panel title={s.settings.lengths}>
@@ -217,6 +217,21 @@ export function Settings({ engine, settings, invites, admins, resets, rooms, ser
         <Note>{s.settings.lengthsNote}</Note>
       </Panel>
 
+      <Panel title={s.settings.auto}>
+        <Switch label={s.settings.autoBreak} on={all.auto_break} onChange={(auto_break) => settings.set({ auto_break })} />
+        <Switch label={s.settings.autoWork} on={all.auto_work} onChange={(auto_work) => settings.set({ auto_work })} />
+        <Note>{s.settings.autoNote}</Note>
+      </Panel>
+
+      <Panel title={s.settings.finish}>
+        <Switch label={s.settings.celebrate} note={s.settings.celebrateNote} on={all.celebrate} onChange={(celebrate) => settings.set({ celebrate })} />
+      </Panel>
+    </>
+  );
+
+  // What the days ask of you: the target and the days off.
+  const days = (
+    <>
       <Panel title={s.settings.target}>
         <Stepper
           text={s.settings.targetText(all.day_target)}
@@ -244,13 +259,12 @@ export function Settings({ engine, settings, invites, admins, resets, rooms, ser
         </div>
         <Note>{s.settings.restNote}</Note>
       </Panel>
+    </>
+  );
 
-      <Panel title={s.settings.auto}>
-        <Switch label={s.settings.autoBreak} on={all.auto_break} onChange={(auto_break) => settings.set({ auto_break })} />
-        <Switch label={s.settings.autoWork} on={all.auto_work} onChange={(auto_work) => settings.set({ auto_work })} />
-        <Note>{s.settings.autoNote}</Note>
-      </Panel>
-
+  // What reaches you when the app is not looked at: the bell and the morning note.
+  const notifications = (
+    <>
       <Panel title={s.settings.bell}>
         {/* The panel's own title names the three: a second "The bell" over them would say it twice. */}
         <div class={cx(form.choices, form.share)} role="group" aria-label={s.settings.bell}>
@@ -296,20 +310,18 @@ export function Settings({ engine, settings, invites, admins, resets, rooms, ser
           />
         )}
       </Panel>
-
-      <Panel title={s.settings.finish}>
-        <Switch label={s.settings.celebrate} note={s.settings.celebrateNote} on={all.celebrate} onChange={(celebrate) => settings.set({ celebrate })} />
-      </Panel>
     </>
   );
 
-  // The rooms, and the person's own copy.
-  const rest = (
+  // Everyone else: the rooms, who can come in (by role), then your copy and About.
+  const others = (
     <>
       <Panel title={s.settings.rooms}>
         <Switch label={s.settings.shareTask} note={s.settings.shareTaskNote} on={all.share_task} onChange={(share_task) => settings.set({ share_task })} />
         <Switch label={s.settings.hideRooms} note={s.settings.hideRoomsNote} on={all.rooms_hidden} onChange={(rooms_hidden) => settings.set({ rooms_hidden })} />
       </Panel>
+
+      {people}
 
       <Panel title={s.settings.copy}>
         <Note>
@@ -361,17 +373,21 @@ export function Settings({ engine, settings, invites, admins, resets, rooms, ser
           {s.settings.back}
         </Button>
       </header>
-      {/* On a phone the account comes first, then what a person tunes, then who can come in, the
-          rooms and the copy. With two columns the timer's settings are on the left and the account's
-          column on the right, and the page is written in that order. */}
+      {/* Time things stand together (the user: "time related stuff goes nearby"). On a phone you
+          come first, then the timer, your days, notifications and everyone else. With two columns
+          the timer, your days and notifications are on the left, you and everyone else on the
+          right, and the page is written in that order. */}
       {two ? (
         <div class={css.cols}>
-          <div class={css.col}>{timer}</div>
+          <div class={css.col}>
+            {timer}
+            {days}
+            {notifications}
+          </div>
           <div class={css.col}>
             {accountPanel}
             {themePanel}
-            {people}
-            {rest}
+            {others}
           </div>
         </div>
       ) : (
@@ -379,8 +395,9 @@ export function Settings({ engine, settings, invites, admins, resets, rooms, ser
           {accountPanel}
           {themePanel}
           {timer}
-          {people}
-          {rest}
+          {days}
+          {notifications}
+          {others}
         </>
       )}
     </div>
