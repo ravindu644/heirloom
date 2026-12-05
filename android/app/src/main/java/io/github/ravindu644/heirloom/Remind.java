@@ -5,21 +5,13 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
-import android.util.Log;
 import androidx.core.app.NotificationManagerCompat;
-import com.capacitorjs.plugins.localnotifications.LocalNotification;
-import com.capacitorjs.plugins.localnotifications.LocalNotificationManager;
 import com.capacitorjs.plugins.localnotifications.NotificationStorage;
 import com.capacitorjs.plugins.localnotifications.TimedNotificationPublisher;
-import com.getcapacitor.CapConfig;
-import com.getcapacitor.JSObject;
-import java.text.ParseException;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -509,13 +501,13 @@ final class Remind {
      * capacitor.ts keeps a held one when its sig is the same, or when it has been shown and is still
      * wanted on its day under the same key (a slot moved to another key is that key's no more).
      */
-    static boolean keeps(JSONObject held, Due d, long now) {
-        String sig = held.optString("sig");
-        return d.sig.equals(sig) || (held.optLong("at", Long.MAX_VALUE) <= now && d.at <= now && key(sig).equals(key(d.sig)));
+    static boolean keeps(JSONObject held, String sig, long at, long now) {
+        String was = held.optString("sig");
+        return sig.equals(was) || (held.optLong("at", Long.MAX_VALUE) <= now && at <= now && key(was).equals(key(sig)));
     }
 
     // A sig's first element: the reminder's key.
-    private static String key(String sig) {
+    static String key(String sig) {
         try {
             return new JSONArray(sig).getString(0);
         } catch (org.json.JSONException e) {
@@ -523,91 +515,173 @@ final class Remind {
         }
     }
 
-    // The phone's part: the notification plugin's own store and manager, so a reboot restores what
-    // is planned here (LocalNotificationRestoreReceiver), and the page reads it back with getPending
-    // and finds the same ids and sigs it would have planned.
+    /** The set as the page sends it to the Countdown plugin (capacitor.ts remind()): id, at, title, body, sig, and lines for a morning note. */
+    static JSONArray set(List<Due> due) {
+        JSONArray out = new JSONArray();
+        try {
+            for (Due d : due) {
+                JSONObject e = new JSONObject().put("id", d.id).put("at", d.at).put("title", d.title).put("body", d.body).put("sig", d.sig);
+                if (d.lines != null) e.put("lines", new JSONArray(d.lines));
+                out.put(e);
+            }
+        } catch (org.json.JSONException ignored) {
+            // put never throws for these values.
+        }
+        return out;
+    }
 
     /**
-     * Plans the task range as capacitor.ts remind() does: what the plugin holds there is made equal
-     * to `due`. `words` is Words.remind. Habits' ids are left alone; their count shares the cap.
-     * False when nothing could be planned: no words yet, notifications off, or the plugin refused.
+     * capacitor.ts remind()'s rule, over what the native side holds (`held`, id to entry): a held
+     * one stays when keeps() says so, and is left as it is; the rest leave, their ids into `gone`
+     * for their alarm and the shade; each wanted one not held and still to come is held and returned,
+     * to arm. Never one in the past: it would show at once for a moment already gone.
+     */
+    static List<JSONObject> reconcile(JSONObject held, JSONArray want, long now, List<Integer> gone) {
+        Map<String, JSONObject> wanted = new HashMap<>();
+        for (int i = 0; i < want.length(); i++) {
+            JSONObject w = want.optJSONObject(i);
+            if (w != null) wanted.put(String.valueOf(w.optInt("id")), w);
+        }
+        List<String> ids = new ArrayList<>();
+        for (Iterator<String> it = held.keys(); it.hasNext(); ) ids.add(it.next());
+        for (String id : ids) {
+            JSONObject w = wanted.get(id);
+            if (w != null && keeps(held.optJSONObject(id), w.optString("sig"), w.optLong("at"), now)) {
+                wanted.remove(id);
+                continue;
+            }
+            held.remove(id);
+            gone.add(Integer.parseInt(id));
+        }
+        List<JSONObject> fresh = new ArrayList<>();
+        for (int i = 0; i < want.length(); i++) {
+            JSONObject w = want.optJSONObject(i);
+            if (w == null || !wanted.containsKey(String.valueOf(w.optInt("id"))) || w.optLong("at") <= now) continue;
+            try {
+                held.put(String.valueOf(w.optInt("id")), w);
+            } catch (org.json.JSONException ignored) {
+                // put never throws for an object.
+            }
+            fresh.add(w);
+        }
+        return fresh;
+    }
+
+    /**
+     * Whether a task's reminder offers Start (protocol section 12, "Start"): no lap counting or
+     * paused. The timer idle or unknown, a lap whose bell has gone, or a break. `now` in server time.
+     */
+    static boolean starts(JSONObject state, long now) {
+        if (state == null || !"work".equals(state.optString("phase", "idle"))) return true;
+        return Shade.view(state, now).over;
+    }
+
+    /**
+     * What a reminder's notification says when it shows: its title and body, the lines it opens out
+     * to (a morning note's titles), `today` for a morning note (its tap opens Today), and `start`,
+     * the task its Start button starts, when it has one: a task's, with no lap going. The morning
+     * note has no button.
+     */
+    static JSONObject shows(JSONObject e, JSONObject state, long now, JSONObject words) {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("title", e.optString("title")).put("body", e.optString("body"));
+            String key = key(e.optString("sig"));
+            if (key.startsWith("morning-")) out.put("today", true);
+            if (e.optJSONArray("lines") != null) {
+                List<String> lines = new ArrayList<>();
+                for (int i = 0; i < e.optJSONArray("lines").length(); i++) lines.add(e.optJSONArray("lines").optString(i));
+                out.put("lines", String.join("\n", lines));
+            }
+            String label = words == null ? "" : words.optString("start");
+            if (!key.isEmpty() && !key.startsWith("morning-") && !label.isEmpty() && starts(state, now)) out.put("start", key).put("label", label);
+        } catch (org.json.JSONException ignored) {
+            // put never throws for these values.
+        }
+        return out;
+    }
+
+    /** Each held reminder still to come: armed at every plan and every boot, whatever was armed before. */
+    static List<JSONObject> toArm(JSONObject held, long now) {
+        List<JSONObject> out = new ArrayList<>();
+        for (Iterator<String> it = held == null ? null : held.keys(); it != null && it.hasNext(); ) {
+            JSONObject e = held.optJSONObject(it.next());
+            if (e != null && e.optLong("at") > now) out.add(e);
+        }
+        return out;
+    }
+
+    /**
+     * Whether a boot or an update plans again from the rows held, with no page: when the plugin's
+     * reminders were just taken back, or the day has turned since the last plan.
+     */
+    static boolean replans(boolean unplugged, JSONObject h, long now) {
+        return h.optJSONObject("rows") != null && (unplugged || dayTurned(h, now));
+    }
+
+    /** After a reboot: one still to come is armed again; one whose moment passed today while the phone was off, never shown, shows now. */
+    static boolean missed(JSONObject e, long now, long todayStart) {
+        long at = e.optLong("at");
+        return !e.optBoolean("shown") && at <= now && at >= todayStart;
+    }
+
+    /** The task-range ids the notification plugin holds from an earlier build: they are heirloom's own now. */
+    static List<Integer> unplugged(List<String> stored) {
+        List<Integer> out = new ArrayList<>();
+        for (String key : stored) {
+            try {
+                int id = Integer.parseInt(key);
+                if (id >= FIRST_TASK_ID && id <= LAST_TASK_ID) out.add(id);
+            } catch (NumberFormatException ignored) {
+                // Not one of ours.
+            }
+        }
+        return out;
+    }
+
+    // The phone's part.
+
+    /**
+     * Plans the task range from the service's table as the page would, through the same door
+     * (Shade.reminders). `words` is Words.remind. The habits the notification plugin holds share
+     * the cap. False when nothing could be planned: no words yet, or notifications off.
      */
     static boolean plan(Context c, JSONObject table, String morning, JSONObject words) {
         if (words == null || words.optJSONArray("tasks") == null || !NotificationManagerCompat.from(c).areNotificationsEnabled()) return false;
-        try {
-            NotificationStorage storage = new NotificationStorage(c);
-            long now = System.currentTimeMillis();
-            Map<Integer, JSONObject> held = new HashMap<>();
-            int habits = 0;
-            for (String key : storage.getSavedNotificationIds()) {
-                int id;
-                try {
-                    id = Integer.parseInt(key);
-                } catch (NumberFormatException e) {
-                    continue;
-                }
-                // ponytail: every habit record held counts against the cap, a shown one too; the page cuts exactly.
+        int habits = 0;
+        // ponytail: every habit record the plugin holds counts against the cap, a shown one too; the page cuts exactly.
+        for (String key : new NotificationStorage(c).getSavedNotificationIds()) {
+            try {
+                int id = Integer.parseInt(key);
                 if (id >= FIRST_ID && id <= LAST_ID) habits++;
-                JSObject n = storage.getSavedNotificationAsJSObject(key);
-                JSONObject extra = n == null ? null : n.optJSONObject("extra");
-                if (id >= FIRST_TASK_ID && id <= LAST_TASK_ID && extra != null && extra.opt("sig") instanceof String) held.put(id, extra);
+            } catch (NumberFormatException ignored) {
+                // Not one of ours.
             }
-            List<Due> want = due(table, morning, words, now, MAX_DUE - habits);
-            Map<Integer, Boolean> kept = new HashMap<>();
-            for (Due d : want) if (held.containsKey(d.id) && keeps(held.get(d.id), d, now)) kept.put(d.id, true);
-            for (int id : held.keySet()) {
-                if (kept.containsKey(id)) continue;
-                // As the plugin's cancel and removeDeliveredNotificationsById: the alarm, the record, the shade.
-                cancelAlarm(c, id);
-                storage.deleteNotification(String.valueOf(id));
-                NotificationManagerCompat.from(c).cancel(id);
-            }
-            List<LocalNotification> fresh = new ArrayList<>();
-            for (Due d : want) if (!kept.containsKey(d.id) && d.at > now) fresh.add(LocalNotification.Companion.buildNotificationFromJSObject(notification(d)));
-            if (fresh.isEmpty()) return true;
-            // As the plugin's own schedule(): the manager sets the exact alarms, then the store keeps them.
-            LocalNotificationManager manager = new LocalNotificationManager(storage, null, c, CapConfig.loadDefault(c));
-            if (manager.schedule(null, fresh) == null) return false;
-            storage.appendNotifications(fresh);
-            return true;
-        } catch (ParseException | RuntimeException e) {
-            Log.w("heirloom", "reminders not planned", e);
-            return false;
         }
+        Shade.reminders(c, set(due(table, morning, words, System.currentTimeMillis(), MAX_DUE - habits)));
+        return true;
     }
 
-    /** What capacitor.ts sends the plugin for one reminder. */
-    static JSObject notification(Due d) {
-        JSObject n = new JSObject();
-        n.put("id", d.id);
-        n.put("title", d.title);
-        n.put("body", d.body);
-        n.put("channelId", "remind");
-        n.put("autoCancel", true);
-        JSObject extra = new JSObject();
-        extra.put("sig", d.sig);
-        extra.put("at", d.at);
-        if (d.lines != null) {
-            n.put("largeBody", String.join("\n", d.lines));
-            extra.put("open", "today");
+    /**
+     * Once, on the first run of the build that posts task reminders itself: those the notification
+     * plugin still holds from before lose their alarm and their record, or they would show beside
+     * heirloom's own, without Start. One already shown is left in the shade: heirloom's own, on the
+     * same id, replaces it.
+     */
+    static boolean unplug(Context c) {
+        NotificationStorage storage = new NotificationStorage(c);
+        int mutable = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
+        List<Integer> ids = unplugged(storage.getSavedNotificationIds());
+        for (int id : ids) {
+            // LocalNotificationManager.cancelTimerForNotification, which is private: the same
+            // PendingIntent, found by its request code and the publisher's class.
+            PendingIntent pi = PendingIntent.getBroadcast(c, id, new Intent(c, TimedNotificationPublisher.class), PendingIntent.FLAG_NO_CREATE | mutable);
+            if (pi != null) {
+                ((AlarmManager) c.getSystemService(Context.ALARM_SERVICE)).cancel(pi);
+                pi.cancel();
+            }
+            storage.deleteNotification(String.valueOf(id));
         }
-        n.put("extra", extra);
-        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT);
-        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
-        JSObject schedule = new JSObject();
-        schedule.put("at", iso.format(new Date(d.at)));
-        schedule.put("allowWhileIdle", true);
-        n.put("schedule", schedule);
-        return n;
-    }
-
-    // LocalNotificationManager.cancelTimerForNotification, which is private: the same PendingIntent,
-    // found by its request code and the publisher's class.
-    private static void cancelAlarm(Context c, int id) {
-        int flags = PendingIntent.FLAG_NO_CREATE | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-        PendingIntent pi = PendingIntent.getBroadcast(c, id, new Intent(c, TimedNotificationPublisher.class), flags);
-        if (pi == null) return;
-        ((AlarmManager) c.getSystemService(Context.ALARM_SERVICE)).cancel(pi);
-        pi.cancel();
+        return !ids.isEmpty();
     }
 }

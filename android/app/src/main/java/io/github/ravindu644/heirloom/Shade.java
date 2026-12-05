@@ -501,14 +501,21 @@ final class Shade {
         for (int id : new int[] { BELL, other(BELL), COUNTDOWN, PAUSED, CALL }) nm.cancel(id);
         JSONObject rooms = h.optJSONObject("rooms");
         if (rooms != null) for (Iterator<String> it = rooms.keys(); it.hasNext(); ) quiet(c, it.next());
+        JSONObject reminders = h.optJSONObject("reminders");
+        for (Iterator<String> it = reminders == null ? null : reminders.keys(); it != null && it.hasNext(); ) {
+            int id = Integer.parseInt(it.next());
+            am.cancel(alarm(c, Receiver.REMIND, id, null));
+            nm.cancel(id);
+        }
         held = wiped(h);
     }
 
-    /** What survives a wipe: how this phone rings is the phone's, not the account's. */
+    /** What survives a wipe: how this phone rings is the phone's, not the account's; and the plugin's reminders, once cleared. */
     static JSONObject wiped(JSONObject h) {
         JSONObject out = new JSONObject();
         try {
             if (h.optJSONObject("ringing") != null) out.put("ringing", h.optJSONObject("ringing"));
+            if (h.optBoolean("unplugged")) out.put("unplugged", true);
         } catch (JSONException ignored) {
             // put never throws for an object.
         }
@@ -545,10 +552,12 @@ final class Shade {
      * server would refuse it): the tap goes to the page as before.
      */
     static JSONObject tap(JSONObject link, String act, String run, String task) {
-        if (link.optString("server").isEmpty() || link.optString("token").isEmpty() || act == null || run == null) return null;
+        boolean start = "start".equals(act);
+        // A reminder's Start is drawn for a task, not a run: it has none to check (protocol section 6).
+        if (link.optString("server").isEmpty() || link.optString("token").isEmpty() || act == null || (run == null && !start)) return null;
         try {
-            JSONObject t = new JSONObject().put("token", link.optString("token")).put("device", link.optString("device")).put("act", act).put("run", run);
-            return "next".equals(act) ? t.put("task", orNull(task)) : t;
+            JSONObject t = new JSONObject().put("token", link.optString("token")).put("device", link.optString("device")).put("act", act).put("run", orNull(run));
+            return "next".equals(act) || start ? t.put("task", orNull(task)) : t;
         } catch (JSONException e) {
             return null;
         }
@@ -618,17 +627,21 @@ final class Shade {
      * A button's tap, once the server has answered or not (Receiver, on the main thread). No activity
      * starts from here: Android does not let a notification's broadcast open one.
      */
-    static void tapped(Context c, JSONObject reply, Integer status, boolean wrote, boolean tried, String act, String run, int bell) {
+    static void tapped(Context c, JSONObject reply, Integer status, boolean wrote, boolean tried, String act, String run, String task, int bell) {
         // Delivered only where the server did not apply it: never done twice.
-        boolean delivered = toPage(status, wrote, reply != null) && CountdownPlugin.deliver(act, run);
+        boolean delivered = toPage(status, wrote, reply != null) && CountdownPlugin.deliver(act, run, task);
         int what = settle(status, wrote, reply != null, delivered);
         if (what == DRAWN) heard(c, reply.optString("stamp"), reply.optJSONObject("state"));
-        if ((what == DRAWN || what == HANDED) && bell != 0) NotificationManagerCompat.from(c).cancel(bell);
+        // A reminder's Start refused (a lap began meanwhile): the reminder stays, drawn again from
+        // the timer just heard, now without Start. Nothing else to say: the lap going is the answer.
+        if (what == DRAWN && "start".equals(act) && status != null && status == 409) remindAgain(c, bell);
+        else if ((what == DRAWN || what == HANDED) && bell != 0) NotificationManagerCompat.from(c).cancel(bell);
         if (what == UNDONE) {
             // Its tap opens the app with the act, which MainActivity hands the page as it starts
             // (CountdownPlugin.carry), as a button did before the server took them.
             Intent open = new Intent(c, MainActivity.class).putExtra(CountdownPlugin.ACT, act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             if (run != null) open.putExtra(CountdownPlugin.RUN, run);
+            if (task != null) open.putExtra(CountdownPlugin.TASK, task);
             notice(c, unreached(tried, status) ? "unreached" : null, "unsent", open);
         }
         // Opens the app plainly: the page may be behind, and must not do a tap that may have landed.
@@ -970,12 +983,13 @@ final class Shade {
     static NotificationCompat.Action button(Context c, String act, String label, String run, int bell, String task) {
         Intent intent = new Intent(c, Receiver.class).setAction(Receiver.ACT).putExtra(CountdownPlugin.ACT, act);
         if (run != null) intent.putExtra(CountdownPlugin.RUN, run);
-        if (task != null && "next".equals(act)) intent.putExtra(CountdownPlugin.TASK, task);
+        if (task != null && ("next".equals(act) || "start".equals(act))) intent.putExtra(CountdownPlugin.TASK, task);
         if (bell != 0) intent.putExtra(BELL_ID, bell);
         // One request code per act and notification, with FLAG_UPDATE_CURRENT: an older countdown's
         // button carries the newest run, which is right with one countdown; the page drops a run not
         // its own. The bell's two ids each have their own, so an answer clears its own bell.
-        int code = COUNTDOWN + 10 + 10 * bell + java.util.Arrays.asList("pause", "resume", "stop", "break", "next", "rest").indexOf(act);
+        // A reminder's Start: `bell` is the reminder's id, so each reminder's button is its own.
+        int code = COUNTDOWN + 10 + 10 * bell + java.util.Arrays.asList("pause", "resume", "stop", "break", "next", "rest", "start").indexOf(act);
         PendingIntent pending = PendingIntent.getBroadcast(c, code, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new NotificationCompat.Action.Builder(0, label, pending).build();
     }
@@ -1002,6 +1016,118 @@ final class Shade {
         JSONObject ring = h.optJSONObject("ring");
         if (ring != null && ring.optBoolean("paused")) countdown(c, ring, false);
         else if (ring != null && ring.has("during") && ring.optLong("at") > now) countdown(c, ring, true);
+        boolean unplugged = unplug(c, h);
+        JSONObject reminders = h.optJSONObject("reminders");
+        long today = midnight(now);
+        for (Iterator<String> it = reminders == null ? null : reminders.keys(); it != null && it.hasNext(); ) {
+            JSONObject e = reminders.optJSONObject(it.next());
+            if (e != null && Remind.missed(e, now, today)) postReminder(c, h, e);
+        }
+        armReminders(c, h, now);
+        // The plugin's reminders just taken back (the first run after an update), or a new day since
+        // the last plan: planned again now from the rows held, with no page needed. Else the 07:00
+        // note after an overnight update would wait for the app to be opened.
+        JSONObject rows = h.optJSONObject("rows");
+        if (Remind.replans(unplugged, h, now)) remind(c, h, rows);
+        save(c);
+    }
+
+    // Every held reminder still to come, armed: the same PendingIntent again only moves its time, so
+    // alarms a force stop cleared come back at the next plan.
+    private static void armReminders(Context c, JSONObject h, long now) {
+        // An exact alarm, as the bell's: a reminder at 09:00 is not one at 09:40. Refused (only
+        // Android 12 can), it is still held, and a boot later that day shows it then.
+        for (JSONObject e : Remind.toArm(h.optJSONObject("reminders"), now)) exact(c, alarm(c, Receiver.REMIND, e.optInt("id"), null), e.optLong("at"));
+    }
+
+    private static long midnight(long now) {
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(now);
+        cal.set(Calendar.HOUR_OF_DAY, 0);
+        cal.set(Calendar.MINUTE, 0);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
+    }
+
+    /**
+     * Task reminders and morning notes, from either feeder: the page's set (CountdownPlugin) or the
+     * service's (Remind.plan), the task range whole. What is held is made equal to it by
+     * capacitor.ts's rule (Remind.reconcile): one shown stays though its words have changed.
+     */
+    static synchronized void reminders(Context c, JSONArray want) {
+        JSONObject h = held(c);
+        unplug(c, h);
+        JSONObject held = h.optJSONObject("reminders");
+        try {
+            if (held == null) h.put("reminders", held = new JSONObject());
+        } catch (JSONException ignored) {
+            // put never throws for an object.
+        }
+        java.util.List<Integer> gone = new java.util.ArrayList<>();
+        long now = System.currentTimeMillis();
+        Remind.reconcile(held, want == null ? new JSONArray() : want, now, gone);
+        for (int id : gone) {
+            alarms(c).cancel(alarm(c, Receiver.REMIND, id, null));
+            NotificationManagerCompat.from(c).cancel(id);
+        }
+        armReminders(c, h, now);
+        save(c);
+    }
+
+    /** A reminder's alarm (Receiver): it shows, with Start as the timer stands now. */
+    static synchronized void reminded(Context c, int id) {
+        JSONObject h = held(c);
+        JSONObject reminders = h.optJSONObject("reminders");
+        JSONObject e = reminders == null ? null : reminders.optJSONObject(String.valueOf(id));
+        // Taken back since the alarm was set: nothing.
+        if (e == null) return;
+        postReminder(c, h, e);
+        save(c);
+    }
+
+    // A Start refused: the reminder again, as it now shows.
+    private static synchronized void remindAgain(Context c, int id) {
+        JSONObject reminders = held(c).optJSONObject("reminders");
+        JSONObject e = reminders == null ? null : reminders.optJSONObject(String.valueOf(id));
+        if (e == null) return;
+        postReminder(c, held(c), e);
+        save(c);
+    }
+
+    private static void postReminder(Context c, JSONObject h, JSONObject e) {
+        JSONObject w = h.optJSONObject("words");
+        channels(c, w);
+        JSONObject state = h.optJSONObject("state");
+        JSONObject says = Remind.shows(e, state, System.currentTimeMillis() + h.optLong("offset"), w == null ? null : w.optJSONObject("remind"));
+        int id = e.optInt("id");
+        // Its tap opens the app; a morning note's opens Today (CountdownPlugin.carry).
+        Intent open = c.getPackageManager().getLaunchIntentForPackage(c.getPackageName());
+        if (open != null && says.optBoolean("today")) open.putExtra(OPEN, "today");
+        // Once: drawn again without Start after a refused tap, it says nothing a second time.
+        NotificationCompat.Builder n = builder(c, "remind", says.optString("title"), says.optString("body"), open, id).setOnlyAlertOnce(true);
+        if (says.has("lines")) n.setStyle(new NotificationCompat.BigTextStyle().bigText(says.optString("lines")));
+        // A broadcast, never an activity (android-notifications): the lap starts with the app closed.
+        if (says.has("start")) n.addAction(button(c, "start", says.optString("label"), null, id, says.optString("start")));
+        show(c, null, id, n);
+        try {
+            e.put("shown", true);
+        } catch (JSONException ignored) {
+            // put never throws for a boolean.
+        }
+    }
+
+    // Once per install of this build: the notification plugin's task reminders from before (Remind.unplug).
+    // True when it took any back: what they were is planned again at once (rearm).
+    private static boolean unplug(Context c, JSONObject h) {
+        if (h.optBoolean("unplugged")) return false;
+        boolean any = Remind.unplug(c);
+        try {
+            h.put("unplugged", true);
+        } catch (JSONException ignored) {
+            // put never throws for a boolean.
+        }
+        return any;
     }
 
     private static void notify(Context c, String room, int id, String title, String body) {
@@ -1222,16 +1348,29 @@ final class Shade {
     // Made even without words: the service's notification on a channel that does not exist crashes
     // the app from inside Android, where nothing can catch it.
     static void channels(Context c, JSONObject w) {
-        JSONObject names = w == null ? null : w.optJSONObject("channels");
         String app = c.getString(R.string.app_name);
         NotificationManagerCompat nm = NotificationManagerCompat.from(c);
-        nm.createNotificationChannel(new NotificationChannelCompat.Builder("keep", NotificationManagerCompat.IMPORTANCE_MIN).setName(names == null ? app : names.optString("keep", app)).setShowBadge(false).build());
-        nm.createNotificationChannel(new NotificationChannelCompat.Builder("rooms", NotificationManagerCompat.IMPORTANCE_DEFAULT).setName(names == null ? app : names.optString("rooms", app)).build());
+        nm.createNotificationChannel(new NotificationChannelCompat.Builder("keep", NotificationManagerCompat.IMPORTANCE_MIN).setName(channelName(w, "keep", app)).setShowBadge(false).build());
+        nm.createNotificationChannel(new NotificationChannelCompat.Builder("rooms", NotificationManagerCompat.IMPORTANCE_DEFAULT).setName(channelName(w, "rooms", app)).build());
         // High, to show over the lock screen and as a heads-up, and silent: Bell plays the sound and
         // the buzz itself, so "Ring even on silent" can come through Mute.
-        nm.createNotificationChannel(new NotificationChannelCompat.Builder("bell", NotificationManagerCompat.IMPORTANCE_HIGH).setName(names == null ? app : names.optString("bell", app))
+        nm.createNotificationChannel(new NotificationChannelCompat.Builder("bell", NotificationManagerCompat.IMPORTANCE_HIGH).setName(channelName(w, "bell", app))
             .setSound(null, null).setVibrationEnabled(false).build());
+        // Reminders, as the page makes it (capacitor.ts: default importance, its sound, a buzz): the
+        // native side posts on it, and a phone where the page has not started since install has none.
+        // Named by the app only while there is none: the page's name is not taken back.
+        if (!channelName(w, "remind", "").isEmpty() || nm.getNotificationChannelCompat("remind") == null) {
+            nm.createNotificationChannel(new NotificationChannelCompat.Builder("remind", NotificationManagerCompat.IMPORTANCE_DEFAULT).setName(channelName(w, "remind", app))
+                .setVibrationEnabled(true).build());
+        }
         for (String gone : GONE) nm.deleteNotificationChannel(gone);
+    }
+
+    /** A channel's name from the page's words (`channels.<key>`), or the app's name until it has said one. */
+    static String channelName(JSONObject w, String key, String app) {
+        JSONObject names = w == null ? null : w.optJSONObject("channels");
+        String name = names == null ? "" : names.optString(key);
+        return name.isEmpty() ? app : name;
     }
 
     // The countdown: running, a live countdown Android draws itself to `at` and takes away at the

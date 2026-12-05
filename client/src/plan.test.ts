@@ -5,7 +5,7 @@ import type { TimerState } from './core/timer.ts';
 import { isPaused } from './platform/notifier.ts';
 import { readFileSync } from 'node:fs';
 import { asTask, mornings, plan as lists, roll, timedAhead } from './core/today.ts';
-import { keptRows, morningNotes, morningWords, planFor } from './plan.ts';
+import { keptRows, morningNotes, morningWords, planFor, startFrom } from './plan.ts';
 import { result, ring } from './ui/strings.ts';
 
 const MIN = 60000;
@@ -153,4 +153,18 @@ test("the rows the phone's service is handed plan what all of them plan, in ever
     assert.deepEqual(timedAhead(some, c.today, 14, c.utc_offset_min), timedAhead(all, c.today, 14, c.utc_offset_min), c.name);
     assert.deepEqual(mornings(some, c.today, 14, c.utc_offset_min, () => 0), mornings(all, c.today, 14, c.utc_offset_min, () => 0), c.name);
   }
+});
+
+test("a reminder's Start on the page: never over a lap counting or paused; in place of a break; no task for one done", () => {
+  const counting = lapOn(IDLE, 'other');
+  const paused = act(counting, { do: 'pause' }, T0 + MIN);
+  const rung = counting;
+  const brk = act(act(counting, { do: 'stop' }, T0 + 26 * MIN), { do: 'start', phase: 'short', run: 's', task: null, planned_ms: 5 * MIN }, T0 + 26 * MIN);
+  const essay = asTask('essay', { title: 'Essay', done: null })!;
+  assert.equal(startFrom(counting, view(counting, T0 + MIN), 'essay', essay), false);
+  assert.equal(startFrom(paused, view(paused, T0 + 2 * MIN), 'essay', essay), false);
+  assert.equal(startFrom(rung, view(rung, T0 + 26 * MIN), 'essay', essay), 'essay');
+  assert.equal(startFrom(brk, view(brk, T0 + 27 * MIN), 'essay', essay), 'essay');
+  assert.equal(startFrom(IDLE, view(IDLE, T0), 'task-read-20261206', null), 'task-read-20261206');
+  assert.equal(startFrom(IDLE, view(IDLE, T0), 'essay', { ...essay, done: T0 }), null);
 });

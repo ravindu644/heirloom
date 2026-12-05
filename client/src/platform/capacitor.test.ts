@@ -91,12 +91,15 @@ function rig({ display = 'granted' as Grant, exact = 'granted' as Grant, answer 
     async room(options) {
       sent.push(['room', options]);
     },
+    async reminders(options) {
+      sent.push(['reminders', options]);
+    },
     async addListener(_event, heard) {
       tap = heard;
     },
   };
   // What the phone hands the page when the server did not apply a button's tap.
-  let tap: (data: { act: string; run?: string | null }) => void = () => {};
+  let tap: (data: { act: string; run?: string | null; task?: string }) => void = () => {};
   const notifier = createCapacitorNotifier({
     alarms,
     countdown,
@@ -113,7 +116,7 @@ function rig({ display = 'granted' as Grant, exact = 'granted' as Grant, answer 
     for (let i = 0; i < 20; i++) await settle();
   };
   const plans = () => sent.filter(([what]) => what === 'plan').map(([, options]) => options);
-  return { time, calls, scheduled, warned, state, notifier, ring, done, app, pageRings, resume, held, sent, plans, tapped: (act: string, run: string | null = null) => tap({ act, run }) };
+  return { time, calls, scheduled, warned, state, notifier, ring, done, app, pageRings, resume, held, sent, plans, tapped: (act: string, run: string | null = null, task?: string) => tap({ act, run, ...(task && { task }) }) };
 }
 
 
@@ -274,6 +277,14 @@ describe('the countdown\'s buttons', () => {
     ]);
   });
 
+  it("a task reminder's Start reaches the app with its task and no run", () => {
+    const { notifier, tapped } = rig();
+    tapped('start', null, 'task-read-20261206');
+    const heard: [string, string | null, string | undefined][] = [];
+    notifier.onAction((act, run, task) => heard.push([act, run, task]));
+    assert.deepEqual(heard, [['start', null, 'task-read-20261206']]);
+  });
+
   it('a bell from Settings is played by the phone', async () => {
     const { notifier, sent, done } = rig();
     notifier.preview('struck');
@@ -323,6 +334,19 @@ describe('a tap for a run the page has not heard of yet', () => {
   });
 });
 
+describe("a reminder's Start, on the page", () => {
+  it('is done at once with its task, whatever the run, without waiting to be in step: the server may be out of reach for hours', () => {
+    const state = { run: 'run-1' as string | null, caughtUp: false };
+    const done: [string, string | undefined][] = [];
+    const taps = heldTaps(() => state.run, () => state.caughtUp, (act, task) => done.push([act, task]));
+    taps.tap('start', null, 'essay');
+    assert.deepEqual(done, [['start', 'essay']]);
+    // Once only: a later look does nothing again.
+    taps.look();
+    assert.equal(done.length, 1);
+  });
+});
+
 describe('"Done for now" on a bell whose next phase started by itself', () => {
   it('stops the phase that followed: its run is the bell\'s with the suffix', () => {
     const state = { run: 'run-7' + FOLLOWS, caughtUp: true };
@@ -368,9 +392,9 @@ describe('keeping step while closed', () => {
     starts: { title: 'The lap together starts', body: '{room}', with: '{room}, with {name}' },
     unsent: 'Tap to open heirloom and do it there.',
     unsure: 'Could not confirm that tap. Open heirloom to check.',
-    remind: { task: 'Planned for {time}.', tasks: ['1 task today', '{t} tasks today'], laps: [', 1 lap', ', {l} laps'], titles: ['{a}', '{a} and {b}', '{a}, {b} and {n} more'] },
+    remind: { task: 'Planned for {time}.', tasks: ['1 task today', '{t} tasks today'], laps: [', 1 lap', ', {l} laps'], titles: ['{a}', '{a} and {b}', '{a}, {b} and {n} more'], start: 'Start' },
     keeping: 'heirloom is keeping in step',
-    channels: { keep: 'Keeping in step', rooms: 'Rooms', bell: 'Bell' },
+    channels: { keep: 'Keeping in step', rooms: 'Rooms', bell: 'Bell', remind: 'Reminders' },
   };
   const link = { server: 'https://h.example', account: 'a_1', token: 't', device: 'd', cursor: 1042, on: true, words, ringing: { sound: 'school' as const, vibrate: true, silent: true }, auto: { break: false, work: false } };
 
@@ -555,65 +579,62 @@ describe('habit reminders, on the phone', () => {
     assert.equal(reminders(held).length, 13);
   });
 
-  it('a task reminder: scheduled once, and when the task is done or deleted, cancelled and out of the shade', async () => {
-    const { time, notifier, done, held, calls } = rig({ remind: 'Reminders' });
-    const task = { habit: 'task-1', title: 'Write the intro', body: '', time: '10:30', days: 127, doneToday: false, day: '2026-11-24' };
-    notifier.reminders([habit('walk', '18:00'), task]);
+  it("a task's reminders and the morning note go to the native side whole, with their lines; the plugin keeps habits alone", async () => {
+    const { notifier, done, held, sent } = rig({ remind: 'Reminders' });
+    const task = { habit: 'task-1', title: 'Write the intro', body: 'Planned for 18:00.', time: '18:00', days: 127, doneToday: false, day: '2026-11-25' };
+    notifier.reminders([habit('walk', '18:00'), task, { ...task, habit: 'morning-2026-11-25', title: '3 tasks today', time: '07:00', lines: ['Viva practice', 'Pointers', 'Laundry'] }]);
     await done();
-    const ours = [...held.values()].filter((n) => n.id >= 200_000);
-    assert.deepEqual(ours.map((n) => [n.title, new Date(n.schedule.at).toString().slice(0, 21)]), [['Write the intro', 'Tue Nov 24 2026 10:30']]);
-    assert.notEqual(ours[0].isExactNotification, false);
-    // 10:31: it has fired and sits in the shade; the task is done, so it leaves the set.
-    time.jump(31 * MIN);
-    const before = calls.length;
-    notifier.reminders([habit('walk', '18:00')]);
-    await done();
-    assert.deepEqual(calls.slice(before), ['cancel', `remove ${ours[0].id}`]);
-    assert.equal(reminders(held).filter(([, t]) => t === 'walk?').length, 14);
+    const [, { set }] = sent.filter(([what]) => what === 'reminders').at(-1)!;
+    assert.deepEqual(set.map((d: any) => [d.title, d.lines ?? null]), [['3 tasks today', ['Viva practice', 'Pointers', 'Laundry']], ['Write the intro', null]]);
+    assert.ok(set.every((d: any) => d.id >= 200_000 && typeof d.sig === 'string'));
+    assert.ok([...held.values()].every((n) => n.id < 200_000));
+    assert.equal(reminders(held).length, 14);
   });
 
-  it('the morning note lists every title when opened and its tap opens Today; a task reminder has neither', async () => {
-    const { notifier, done, held } = rig({ remind: 'Reminders' });
-    const task = { habit: 'task-1', title: 'Write the intro', body: '', time: '18:00', days: 127, doneToday: false, day: '2026-11-25' };
-    notifier.reminders([task, { ...task, habit: 'morning-2026-11-25', title: '3 tasks today', time: '07:00', lines: ['Viva practice', 'Pointers', 'Laundry'] }]);
+  it('ring here off, or no permission: the native side is told to hold none', async () => {
+    const { notifier, done, sent } = rig({ remind: 'Reminders', display: 'denied' });
+    notifier.reminders([{ habit: 'task-1', title: 'Write', body: '', time: '18:00', days: 127, doneToday: false, day: '2026-11-25' }]);
     await done();
-    const [note, plain] = [...held.values()].sort((a, b) => a.schedule.at - b.schedule.at);
-    assert.equal(note.largeBody, 'Viva practice\nPointers\nLaundry');
-    assert.equal(note.extra.open, 'today');
-    assert.equal(plain.largeBody, undefined);
-    assert.equal(plain.extra.open, undefined);
+    assert.deepEqual(sent.filter(([what]) => what === 'reminders').at(-1), ['reminders', { set: [] }]);
+  });
+
+  it('a task-range record the plugin holds from before is the native side\'s: the page leaves it alone', async () => {
+    const { notifier, done, held, calls } = rig({ remind: 'Reminders' });
+    held.set(200_123, { id: 200_123, title: 'old', extra: { sig: '["task-1",1,"old",""]', at: 1 } });
+    notifier.reminders([habit('walk', '18:00')]);
+    await done();
+    assert.ok(held.has(200_123));
+    assert.ok(!calls.some((c) => c.includes('200123')));
   });
 
   it('one shown under another key on the same id is replaced, not kept', async () => {
     const { time, notifier, done, held, calls } = rig({ remind: 'Reminders' });
-    const note = { habit: 'morning-2026-11-24', title: '1 task today', body: 'Read', time: '10:30', days: 127, doneToday: false, day: '2026-11-24', lines: ['Read'] };
-    notifier.reminders([note]);
+    notifier.reminders([habit('walk', '10:30', DAILY)]);
     await done();
-    const [n] = [...held.values()];
+    const n = [...held.values()].find((x) => new Date(x.schedule.at).getDate() === 24)!;
     // 10:31: what the id holds was shown, but for another key (a slot that moved between keys).
     time.jump(31 * MIN);
-    held.set(n.id, { ...n, extra: { sig: JSON.stringify(['essay', n.extra.at, 'Essay', 'Planned for 10:30.']), at: n.extra.at } });
+    held.set(n.id, { ...n, extra: { sig: JSON.stringify(['read', n.extra.at, 'read?', '']), at: n.extra.at } });
     const before = calls.length;
-    notifier.reminders([note]);
+    notifier.reminders([habit('walk', '10:30', DAILY)]);
     await done();
     assert.deepEqual(calls.slice(before), ['cancel', `remove ${n.id}`]);
   });
 
   it('one already shown stays in the shade when its words change after; one still to come is said again', async () => {
     const { time, notifier, done, held, calls } = rig({ remind: 'Reminders' });
-    const note = (title: string, day = '2026-11-24') => ({ habit: `morning-${day}`, title, body: 'Read', time: '10:30', days: 127, doneToday: false, day, lines: ['Read'] });
-    notifier.reminders([note('1 task today, 4 laps'), note('1 task today, 4 laps', '2026-11-25')]);
+    const walk = (title: string) => ({ ...habit('walk', '10:30'), title });
+    notifier.reminders([walk('Walk')]);
     await done();
-    // 10:31: today's has been shown. A lap is done: both notes now say 3 laps.
+    const today = [...held.values()].find((x) => new Date(x.schedule.at).getDate() === 24)!;
+    // 10:31: today's has been shown. The habit is renamed.
     time.jump(31 * MIN);
     const before = calls.length;
-    notifier.reminders([note('1 task today, 3 laps'), note('1 task today, 3 laps', '2026-11-25')]);
+    notifier.reminders([walk('Walk the dog')]);
     await done();
-    const titles = [...held.values()].map((n) => n.title).sort();
-    assert.deepEqual(titles, ['1 task today, 3 laps', '1 task today, 4 laps']);
-    // Only tomorrow's was replaced: today's was neither cancelled nor taken out of the shade.
-    assert.deepEqual(calls.slice(before).filter((c) => c.startsWith('remove')).length, 1);
-    assert.ok(!calls.slice(before).some((c) => c.includes(String([...held.values()].find((n) => n.title.endsWith('4 laps')).id))));
+    assert.equal(held.get(today.id).title, 'Walk');
+    assert.equal([...held.values()].filter((x) => x.title === 'Walk the dog').length, 13);
+    assert.ok(!calls.slice(before).some((c) => c.includes(String(today.id))));
   });
 
   it('several times a day: a check-in for one place takes only that one out of the shade; a place that goes is cancelled', async () => {

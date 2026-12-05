@@ -26,8 +26,8 @@ export interface Ring {
 /** What the bell's buttons answer: start the break, start the next lap, or be done for now. */
 export type Answer = 'break' | 'next' | 'rest';
 
-/** A tap on one of the countdown's buttons. */
-export type Act = 'pause' | 'resume' | 'stop' | Answer;
+/** A tap on one of the countdown's buttons, or a task reminder's Start (protocol section 12): a lap on its task. */
+export type Act = 'pause' | 'resume' | 'stop' | 'start' | Answer;
 
 /** The words on the countdown's buttons, and the timer's run they are drawn for. */
 export interface Actions {
@@ -105,12 +105,13 @@ export interface Words {
   /**
    * A task's reminder body, `{time}`, and the morning note's words as ring.morningTitle and
    * morningBody say them: `tasks` for 1 and `{t}`, `laps` for 1 and `{l}` (none for 0), `titles` for
-   * one `{a}`, two `{a}` `{b}`, and more, `{n}` the rest (plan.ts morningWords).
+   * one `{a}`, two `{a}` `{b}`, and more, `{n}` the rest (plan.ts morningWords). `start`: a task
+   * reminder's button.
    */
-  remind: { task: string; tasks: string[]; laps: string[]; titles: string[] };
+  remind: { task: string; tasks: string[]; laps: string[]; titles: string[]; start: string };
   /** The service's own notification. */
   keeping: string;
-  channels: { keep: string; rooms: string; bell: string };
+  channels: { keep: string; rooms: string; bell: string; remind: string };
 }
 
 /** What the phone's background service needs to keep step. `on`: its switch and Ring here, together. */
@@ -158,7 +159,7 @@ export interface Notifier {
    * Hears the countdown's buttons. The phone delivers a tap made while the app was away, or that
    * opened it, as soon as this is called. The browser has no such buttons and never calls it.
    */
-  onAction(heard: (act: Act, run: string | null) => void): void;
+  onAction(heard: (act: Act, run: string | null, task?: string) => void): void;
   /** Ask the person for whatever this platform needs to show a notification. True when it can. Call it from a tap. */
   allow(): Promise<boolean>;
   /** The person's "ring here" for this device. Off: nothing is planned, and no push comes here. Starts on. */
@@ -204,25 +205,28 @@ export interface Notifier {
  * not caught up to yet: it waits until the page has caught up, and is done then if the run is the
  * timer's, else dropped (a notification left over from an earlier run). Call `look` whenever the
  * timer or the catching up changes. "Done for now" on a bell whose next phase started by itself
- * stops that phase: its run is the bell's with FOLLOWS after it.
+ * stops that phase: its run is the bell's with FOLLOWS after it. A reminder's Start has no run and
+ * is done at once with its task, on the timer this device holds: it usually comes here because the
+ * server could not be reached, and waiting to be in step could wait for hours. The caller starts
+ * nothing over a lap counting or paused (plan.ts startFrom).
  */
 /** What an automatic start adds to the run that rang. */
 export const FOLLOWS = AUTO_SUFFIX;
 
-export function heldTaps(run: () => string | null, caughtUp: () => boolean, act: (act: Act) => void) {
-  let waiting: [Act, string | null] | null = null;
+export function heldTaps(run: () => string | null, caughtUp: () => boolean, act: (act: Act, task?: string) => void) {
+  let waiting: [Act, string | null, string | undefined] | null = null;
   const look = () => {
     if (!waiting) return;
-    const [a, r] = waiting;
+    const [a, r, task] = waiting;
     const now = run();
-    if (r === now || (a === 'rest' && r !== null && now === r + FOLLOWS)) {
+    if (a === 'start' || r === now || (a === 'rest' && r !== null && now === r + FOLLOWS)) {
       waiting = null;
-      act(a);
+      act(a, task);
     } else if (caughtUp()) waiting = null;
   };
   return {
-    tap(a: Act, r: string | null) {
-      waiting = [a, r];
+    tap(a: Act, r: string | null, task?: string) {
+      waiting = [a, r, task];
       look();
     },
     look,

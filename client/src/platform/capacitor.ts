@@ -11,7 +11,7 @@ import type { TimerState } from '../core/timer.ts';
 import type { Theme } from '../sync/settings.ts';
 import { MOMENT_MS, isPaused } from './notifier.ts';
 import type { Act, Call, Keep, Notifier, Paused, Ring, Timer } from './notifier.ts';
-import { AHEAD_DAYS, MAX_DUE, isReminderId, upcoming } from './reminders.ts';
+import { AHEAD_DAYS, FIRST_ID, FIRST_TASK_ID, LAST_ID, MAX_DUE, upcoming } from './reminders.ts';
 import type { Due, Reminder } from './reminders.ts';
 import { bellOnDemand } from './sound.ts';
 import { createWebNotifier, timer } from './web.ts';
@@ -40,10 +40,12 @@ export interface Countdown {
   /** One bell from Settings, played by the phone as a notification sounds. */
   preview(options: { sound: string }): Promise<void>;
   /** A tap on a button, from Shade.tapped when the server did not apply it. One made while the app was away arrives when this is called. */
-  addListener(event: 'action', heard: (data: { act: string; run?: string | null }) => void): Promise<unknown>;
+  /** Task reminders and morning notes, the task range whole: heirloom posts them itself, with Start (Shade.reminders). */
+  reminders(options: { set: Due[] }): Promise<void>;
+  addListener(event: 'action', heard: (data: { act: string; run?: string | null; task?: string }) => void): Promise<unknown>;
 }
 
-const ACTS: readonly string[] = ['pause', 'resume', 'stop', 'break', 'next', 'rest'] satisfies Act[];
+const ACTS: readonly string[] = ['pause', 'resume', 'stop', 'break', 'next', 'rest', 'start'] satisfies Act[];
 
 export type Alarms = Pick<
   LocalNotificationsPlugin,
@@ -126,7 +128,9 @@ export function createCapacitorNotifier({ alarms, countdown, now, channels, warn
   // done or deleted, which leaves the set, loses its alarm and leaves the shade. Exact alarms: as inexact
   // ones the Samsung delivered them at the very end of their window, up to an hour late. A few a
   // day are nothing beside the exact allowance. Without the exact permission the plugin falls back
-  // to inexact by itself.
+  // to inexact by itself. A habit's stay with the notifications plugin; a task's and the morning
+  // note go to the native side, which posts them itself with Start, a broadcast: the plugin's
+  // buttons open the app through an activity (ARCHITECTURE section 6, who posts reminders).
   let habits: Reminder[] = [];
   const remind = () =>
     run(async () => {
@@ -135,13 +139,17 @@ export function createCapacitorNotifier({ alarms, countdown, now, channels, warn
       // habit is not done, whether Android has shown it yet or not. Yesterday's is about a day that
       // is over: it is never wanted, so it is cancelled and leaves the shade with the others.
       const today = new Date(now()).setHours(0, 0, 0, 0);
-      const want = ok ? upcoming(habits, now(), AHEAD_DAYS, MAX_DUE, today - 1) : [];
+      const all = ok ? upcoming(habits, now(), AHEAD_DAYS, MAX_DUE, today - 1) : [];
+      // The native side holds the task range by the same rule (Remind.reconcile); a set from here
+      // and one from the service are the same notifications.
+      await countdown.reminders({ set: all.filter((d) => d.id >= FIRST_TASK_ID) });
+      const want = all.filter((d) => d.id < FIRST_TASK_ID);
       // What Android holds, read back each time: a reminder from an earlier life of the app, or one
-      // whose habit is gone, is found by its id range and cancelled.
+      // whose habit is gone, is found by its id range and cancelled. The task range is the native side's.
       const held = new Map<number, { sig: string; at: unknown }>();
       for (const n of (await alarms.getPending()).notifications) {
         const extra = n.extra as { sig?: unknown; at?: unknown } | undefined;
-        if (isReminderId(n.id) && typeof extra?.sig === 'string') held.set(n.id, { sig: extra.sig, at: extra.at });
+        if (n.id >= FIRST_ID && n.id <= LAST_ID && typeof extra?.sig === 'string') held.set(n.id, { sig: extra.sig, at: extra.at });
       }
       // One that has already been shown stays as it was though its words have changed since (a lap
       // done after the morning note, a title edited): taken out of the shade, it would be lost
@@ -175,11 +183,8 @@ export function createCapacitorNotifier({ alarms, countdown, now, channels, warn
             body: d.body,
             channelId: 'remind',
             autoCancel: true,
-            // The morning note, the one with lines: its body names one or two titles, opened it
-            // lists them all (BigTextStyle), and a tap opens Today (capacitorNotifier).
-            ...(d.lines && { largeBody: d.lines.join('\n') }),
             // `at`: when it shows, for the rule above.
-            extra: { sig: d.sig, at: d.at, ...(d.lines && { open: 'today' }) },
+            extra: { sig: d.sig, at: d.at },
             schedule: { at: new Date(d.at), allowWhileIdle: true },
           })),
         });
@@ -212,20 +217,20 @@ export function createCapacitorNotifier({ alarms, countdown, now, channels, warn
 
   // A tap on the countdown's buttons reaches the page's own code, the one writer of the timer. A tap
   // that comes in before main.tsx listens (it opened the app) waits here for it.
-  let hear: ((act: Act, run: string | null) => void) | undefined;
-  const waiting: [Act, string | null][] = [];
+  let hear: ((act: Act, run: string | null, task?: string) => void) | undefined;
+  const waiting: [Act, string | null, string | undefined][] = [];
   void countdown
-    .addListener('action', ({ act, run = null }) => {
+    .addListener('action', ({ act, run = null, task }) => {
       if (!ACTS.includes(act)) return;
-      if (hear) hear(act as Act, run);
-      else waiting.push([act as Act, run]);
+      if (hear) hear(act as Act, run, task);
+      else waiting.push([act as Act, run, task]);
     })
     .catch(warn);
 
   return {
     onAction(heard) {
       hear = heard;
-      for (const [act, run] of waiting.splice(0)) heard(act, run);
+      for (const [act, run, task] of waiting.splice(0)) heard(act, run, task);
     },
     plan(ring, cell) {
       current = ring;
@@ -321,8 +326,8 @@ export const onFront = whenResumed(App);
 
 // The page's own calls to the plugin, beside the Notifier's. Registered once: Capacitor warns on a second.
 interface CountdownPlugin extends Countdown {
-  addListener(event: 'action', heard: (data: { act: string; run?: string | null }) => void): Promise<unknown>;
-  addListener(event: 'open', heard: () => void): Promise<unknown>;
+  addListener(event: 'action', heard: (data: { act: string; run?: string | null; task?: string }) => void): Promise<unknown>;
+  addListener(event: 'open', heard: (data: { to: string }) => void): Promise<unknown>;
   night(options: { theme: Theme }): Promise<void>;
 }
 let registered: CountdownPlugin | undefined;
@@ -345,13 +350,8 @@ export function capacitorNotifier(channels: Channels): Notifier {
   // Only for a bell Android cannot give: Capacitor's WebView plays audio without a gesture.
   const bell = bellOnDemand(() => new AudioContext(), timer);
   const countdown = plugin();
-  // A room's note or call in the shade opens the Room.
-  void countdown.addListener('open', () => (location.hash = '#/room'));
-  // The morning note opens Today. The plugin keeps a tap that started the app until this listens.
-  // Other reminders open the app where it was.
-  void LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
-    if ((notification.extra as { open?: unknown } | undefined)?.open === 'today') location.hash = '#/today';
-  });
+  // A room's note or call in the shade opens the Room; a morning note, Today. Other reminders open the app where it was.
+  void countdown.addListener('open', ({ to }) => (location.hash = to === 'today' ? '#/today' : '#/room'));
   return createCapacitorNotifier({
     alarms: LocalNotifications,
     countdown,

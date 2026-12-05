@@ -99,3 +99,15 @@ export function keptRows(tasks: readonly Task[], utcOffsetMin: number): Set<stri
   for (const t of tasks) if (t.parent !== null && t.deleted === null && kept.has(t.parent)) kept.add(t.id);
   return kept;
 }
+
+/**
+ * What a task reminder's Start does on the page, when the server could not take it (protocol
+ * section 12, "Start"): nothing (false) while a lap is counting or paused, which is never cut
+ * short from the shade; else a lap on its task, in place of a break as the server does, and on no
+ * task when the row is held done or deleted, as `next` does. A row not held yet (a series' day
+ * not written) keeps its id.
+ */
+export function startFrom(state: TimerState, view: TimerView, id: string | undefined, held: Task | null): string | null | false {
+  if (state.phase === 'work' && !view.over) return false;
+  return held && (held.done !== null || held.deleted !== null) ? null : (id ?? null);
+}

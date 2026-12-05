@@ -11,7 +11,7 @@ import { App, Elsewhere } from './ui/app.tsx';
 import { chooseFrom } from './ui/focus/choice.ts';
 import { cameToFront } from './ui/front.ts';
 import { FirstRun } from './ui/welcome.tsx';
-import { keptRows, morningNotes, morningWords, planFor } from './plan.ts';
+import { keptRows, morningNotes, morningWords, planFor, startFrom } from './plan.ts';
 import { clock, result, ring, room } from './ui/strings.ts';
 import { applyTheme, keptTheme } from './ui/theme.ts';
 
@@ -189,9 +189,9 @@ async function start() {
           starts: { title: ring.callTitle, body: ring.callBody('{room}'), with: ring.callBody('{room}', '{name}') },
           unsent: ring.tapToFinish,
           unsure: ring.tapUnsure,
-          remind: { task: ring.taskBody('{time}'), ...morningWords() },
+          remind: { task: ring.taskBody('{time}'), ...morningWords(), start: ring.start },
           keeping: ring.keeping,
-          channels: { keep: ring.keepChannel, rooms: ring.roomsChannel, bell: ring.bellChannel },
+          channels: { keep: ring.keepChannel, rooms: ring.roomsChannel, bell: ring.bellChannel, remind: ring.remindChannel },
         },
       },
     );
@@ -270,7 +270,8 @@ async function start() {
     () => engine.sync.peek() === 'in-step',
     // The bell's answers do what Focus's buttons at the bell do: the break it earned, the next lap
     // on Today's next task, or done for now.
-    (act) => {
+    (act, task) => {
+      if (act === 'start') return startFromReminder(task);
       if (act === 'pause') focus.pause();
       else if (act === 'resume') focus.resume();
       else if (act === 'break') focus.start();
@@ -280,6 +281,12 @@ async function start() {
     },
   );
   notifier.onAction(taps.tap);
+  // A task reminder's Start the server could not take: a lap on its task, as plan.ts startFrom says.
+  function startFromReminder(task: string | undefined) {
+    const row = task === undefined ? undefined : taskRows.peek().get(task);
+    const on = startFrom(focus.state.peek(), focus.view(), task, row && task !== undefined ? asTask(task, row) : null);
+    if (on !== false) focus.skipBreak(on);
+  }
   effect(() => {
     void focus.state.value;
     void engine.sync.value;

@@ -53,7 +53,7 @@ public class CountdownPlugin extends Plugin {
     }
 
     private void carry(Intent intent) {
-        // A room's note or call was tapped: the page opens the Room.
+        // A room's note or call was tapped, or a morning note: the page opens the Room, or Today.
         String to = intent == null ? null : intent.getStringExtra(Shade.OPEN);
         if (to != null) {
             intent.removeExtra(Shade.OPEN);
@@ -63,9 +63,9 @@ public class CountdownPlugin extends Plugin {
         }
         String act = intent == null ? null : intent.getStringExtra(ACT);
         if (act == null) return;
-        String run = intent.getStringExtra(RUN);
+        String run = intent.getStringExtra(RUN), task = intent.getStringExtra(TASK);
         forget(intent);
-        tell(act, run);
+        tell(act, run, task);
     }
 
     /** Takes a carried tap out of an intent, so this process never does it twice. */
@@ -73,21 +73,24 @@ public class CountdownPlugin extends Plugin {
         intent.removeExtra(Shade.OPEN);
         intent.removeExtra(ACT);
         intent.removeExtra(RUN);
+        intent.removeExtra(TASK);
     }
 
-    private void tell(String act, String run) {
+    private void tell(String act, String run, String task) {
         JSObject data = new JSObject();
         data.put("act", act);
         data.put("run", run == null ? JSONObject.NULL : run);
+        // A reminder's Start: the task it starts a lap on.
+        if (task != null) data.put("task", task);
         // Kept until the page listens, so an act that comes in before it does is not dropped.
         notifyListeners("action", data, true);
     }
 
     /** Hands a tapped act to the app if it is up. False when it is not: the caller opens it. */
-    static boolean deliver(String act, String run) {
+    static boolean deliver(String act, String run, String task) {
         CountdownPlugin plugin = live;
         if (plugin == null || plugin.getBridge() == null || plugin.getBridge().getWebView() == null) return false;
-        plugin.tell(act, run);
+        plugin.tell(act, run, task);
         return true;
     }
 
@@ -106,6 +109,13 @@ public class CountdownPlugin extends Plugin {
     public void call(PluginCall call) {
         JSObject d = call.getData();
         Shade.call(getContext(), d.has("id") ? d : null, true);
+        call.resolve();
+    }
+
+    /** Task reminders and morning notes, the task range whole: { set: [{ id, at, title, body, sig, lines? }] }. heirloom posts them itself (Shade.reminders). */
+    @PluginMethod
+    public void reminders(PluginCall call) {
+        Shade.reminders(getContext(), call.getData().optJSONArray("set"));
         call.resolve();
     }
 
